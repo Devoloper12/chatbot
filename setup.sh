@@ -44,10 +44,44 @@ pip install -r requirements.txt
 echo "[*] Installing 'chatbot' CLI command in editable mode..."
 pip install -e .
 
-# 5. Prepare .env configuration
-if [ ! -f ".env" ]; then
-    cp .env.example .env
-    echo "[*] Created .env file from template."
+# 5. Prepare configuration (Global ~/.terminal_ai_chatbot/.env + local .env)
+GLOBAL_DIR="$HOME/.terminal_ai_chatbot"
+mkdir -p "$GLOBAL_DIR"
+
+# Check if an API key is already configured
+HAS_KEY=false
+if [ -f "$GLOBAL_DIR/.env" ] && grep -q "GROQ_API_KEY=gsk_" "$GLOBAL_DIR/.env" 2>/dev/null; then
+    HAS_KEY=true
+fi
+if [ -f ".env" ] && grep -q "GROQ_API_KEY=gsk_" .env 2>/dev/null; then
+    HAS_KEY=true
+fi
+
+if [ "$HAS_KEY" = false ]; then
+    echo ""
+    echo "------------------------------------------------------"
+    echo " 🔑 API Key Setup (Free Groq Key Recommended)"
+    echo "------------------------------------------------------"
+    echo "Get a free Groq key in 10 seconds: https://console.groq.com/keys"
+    echo ""
+    read -r -p "Enter GROQ_API_KEY (or press Enter to set later): " user_key
+    if [ -n "$user_key" ]; then
+        echo "GROQ_API_KEY=$user_key" > "$GLOBAL_DIR/.env"
+        echo "GROQ_MODEL=openai/gpt-oss-120b" >> "$GLOBAL_DIR/.env"
+        echo "OPENROUTER_MODEL=openrouter/free" >> "$GLOBAL_DIR/.env"
+        echo "OLLAMA_BASE_URL=http://localhost:11434" >> "$GLOBAL_DIR/.env"
+        echo "OLLAMA_MODEL=llama3" >> "$GLOBAL_DIR/.env"
+        cp "$GLOBAL_DIR/.env" .env 2>/dev/null || true
+        echo "[✔] API key saved to $GLOBAL_DIR/.env (accessible from any folder)"
+    else
+        if [ ! -f ".env" ]; then
+            cp .env.example .env
+        fi
+    fi
+else
+    if [ ! -f ".env" ] && [ -f "$GLOBAL_DIR/.env" ]; then
+        cp "$GLOBAL_DIR/.env" .env 2>/dev/null || true
+    fi
 fi
 
 # 6. Ensure executable scripts
@@ -57,11 +91,9 @@ echo ""
 echo "======================================================"
 echo " [✔] Setup completed successfully!"
 echo "======================================================"
-echo "Next Steps:"
-echo "1. Configure your API key in .env:"
-echo "   nano .env"
-echo "2. Activate your virtual environment:"
-echo "   source .venv/bin/activate"
-echo "3. Run the chatbot command from anywhere:"
+echo "Run the chatbot from anywhere:"
 echo "   chatbot"
+echo ""
+echo "Tip: You can view or change your API key anytime with:"
+echo "   /key"
 echo "======================================================"

@@ -1,4 +1,4 @@
-# =============================================================================
+﻿# =============================================================================
 # Automated Setup Script for Windows PowerShell
 # =============================================================================
 
@@ -39,10 +39,23 @@ pip install -r requirements.txt
 Write-Host "[*] Installing 'chatbot' CLI command in editable mode..." -ForegroundColor Yellow
 pip install -e .
 
-# 5. Prepare .env configuration
+# 5. Prepare .env configuration (Global + Local)
+$GlobalDir = Join-Path $HOME ".terminal_ai_chatbot"
+if (-not (Test-Path $GlobalDir)) {
+    New-Item -ItemType Directory -Path $GlobalDir -Force | Out-Null
+}
+$GlobalEnv = Join-Path $GlobalDir ".env"
+
 if (-not (Test-Path ".env")) {
-    Copy-Item ".env.example" ".env"
-    Write-Host "[*] Created .env from template." -ForegroundColor Green
+    if (Test-Path $GlobalEnv) {
+        Copy-Item $GlobalEnv ".env" -Force
+        Write-Host "[*] Synced .env from global configuration." -ForegroundColor Green
+    } else {
+        Copy-Item ".env.example" ".env"
+        Write-Host "[*] Created .env from template." -ForegroundColor Green
+    }
+} else {
+    Copy-Item ".env" $GlobalEnv -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "`n======================================================" -ForegroundColor Green

@@ -15,18 +15,21 @@ APP_NAME = "Terminal AI Chatbot"
 APP_VERSION = "3.2.0"
 APP_SUBTITLE = "KTU 2024 Scheme CS & University Exam Assistant"
 
-# Storage directory resolution
+# Storage directory resolution (Global user dir + local fallback)
+GLOBAL_DIR = Path.home() / ".terminal_ai_chatbot"
+GLOBAL_ENV_FILE = GLOBAL_DIR / ".env"
+GLOBAL_DIR.mkdir(parents=True, exist_ok=True)
+
 CWD = Path.cwd()
 if (CWD / "chatbot.py").exists() or (CWD / ".env").exists():
     STORAGE_DIR = CWD
 else:
-    STORAGE_DIR = Path.home() / ".terminal_ai_chatbot"
+    STORAGE_DIR = GLOBAL_DIR
 
 try:
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 except (PermissionError, OSError):
-    STORAGE_DIR = Path.home() / ".terminal_ai_chatbot"
-    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    STORAGE_DIR = GLOBAL_DIR
 
 BASE_DIR = STORAGE_DIR
 DB_FILE = STORAGE_DIR / "chatbot.db"
@@ -36,6 +39,44 @@ EXPORTS_DIR = STORAGE_DIR / "exports"
 # Ensure runtime directories exist
 SAVED_CODE_DIR.mkdir(parents=True, exist_ok=True)
 EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def save_api_key_to_env(key_name: str, key_val: str) -> None:
+    """
+    Saves an API key permanently to the global user environment file
+    (~/.terminal_ai_chatbot/.env) and the local workspace .env if present.
+    """
+    targets = [GLOBAL_ENV_FILE]
+    local_env = BASE_DIR / ".env"
+    if local_env != GLOBAL_ENV_FILE:
+        targets.append(local_env)
+
+    for env_path in targets:
+        try:
+            env_path.parent.mkdir(parents=True, exist_ok=True)
+            lines = []
+            if env_path.exists():
+                with open(env_path, "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.readlines()
+
+            found = False
+            new_lines = []
+            for line in lines:
+                if line.strip().startswith(f"{key_name}="):
+                    new_lines.append(f"{key_name}={key_val}\n")
+                    found = True
+                else:
+                    new_lines.append(line)
+
+            if not found:
+                if new_lines and not new_lines[-1].endswith("\n"):
+                    new_lines[-1] += "\n"
+                new_lines.append(f"{key_name}={key_val}\n")
+
+            with open(env_path, "w", encoding="utf-8") as f:
+                f.writelines(new_lines)
+        except Exception:
+            pass
 
 # =============================================================================
 # Multi-Provider Configuration

@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 
 from config import (
     BASE_DIR,
+    GLOBAL_ENV_FILE,
     DEFAULT_GROQ_MODEL,
     DEFAULT_OLLAMA_BASE_URL,
     DEFAULT_OLLAMA_MODEL,
@@ -29,7 +30,15 @@ from config import (
     PROVIDER_OPENROUTER,
     PROVIDERS_ORDER,
     SYSTEM_PROMPT,
+    save_api_key_to_env,
 )
+
+# Cross-platform SSL Certificate resolution (vital for macOS)
+try:
+    import certifi
+    CA_BUNDLE = certifi.where()
+except ImportError:
+    CA_BUNDLE = True
 
 # Optional Groq SDK
 try:
@@ -42,6 +51,7 @@ except ImportError:
 def reload_env_vars() -> None:
     """Reloads environment variables from known .env files."""
     load_dotenv(override=False)
+    load_dotenv(GLOBAL_ENV_FILE, override=False)
     load_dotenv(BASE_DIR / ".env", override=False)
     load_dotenv(Path.home() / ".terminal_ai_chatbot" / ".env", override=False)
     load_dotenv(Path.home() / ".gemini_chatbot" / ".env", override=False)
@@ -146,6 +156,7 @@ class GroqProvider(BaseProvider):
                     headers=headers,
                     json=payload,
                     timeout=20.0,
+                    verify=CA_BUNDLE,
                 )
                 if res.status_code == 200:
                     data = res.json()
@@ -241,6 +252,7 @@ class OpenRouterProvider(BaseProvider):
                     headers=headers,
                     json=payload,
                     timeout=25.0,
+                    verify=CA_BUNDLE,
                 )
 
                 if res.status_code == 200:
@@ -299,13 +311,22 @@ class OllamaProvider(BaseProvider):
         self.base_url = url.rstrip("/") if url else DEFAULT_OLLAMA_BASE_URL
         self.model = os.getenv("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL).strip() or DEFAULT_OLLAMA_MODEL
 
+    def is_reachable(self) -> bool:
+        self.refresh_config()
+        try:
+            res = requests.get(f"{self.base_url}/api/tags", timeout=1.0, verify=CA_BUNDLE)
+            return res.status_code == 200
+        except Exception:
+            return False
+
     def is_configured(self) -> bool:
         self.refresh_config()
-        return bool(self.base_url)
+        return self.is_reachable()
 
     def get_status_line(self) -> str:
         self.refresh_config()
-        return f"{self.display_name} (Fallback) - Configured [URL: {self.base_url}, Model: {self.model}]"
+        status = "Online" if self.is_reachable() else "Offline"
+        return f"{self.display_name} (Fallback) - [{status}] [URL: {self.base_url}, Model: {self.model}]"
 
     def generate(self, messages: List[Dict[str, str]]) -> str:
         self.refresh_config()
@@ -471,3 +492,26 @@ class MultiProviderManager:
                     print(f"{provider.display_name} unavailable.")
 
         return None, None
+
+    def get_failure_summary(self) -> str:
+        """Returns clear, actionable diagnosis when all providers fail."""
+        g = self.providers[PROVIDER_GROQ]
+        o = self.providers[PROVIDER_OPENROUTER]
+        l = self.providers[PROVIDER_OLLAMA]
+
+        g_status = "Key Configured" if g.is_configured() else "Missing API key"
+        o_status = "Key Configured" if o.is_configured() else "Missing API key"
+        l_status = "Online" if l.is_reachable() else "Offline (Not running on localhost:11434)"
+
+        return (
+            "Error: All AI providers failed.\n"
+            f"  - Groq (Primary):       {g_status}\n"
+            f"  - OpenRouter (Fallback): {o_status}\n"
+            f"  - Ollama (Local):       {l_status}\n\n"
+            "How to fix in 10 seconds:\n"
+            "  1. Get a free Groq API key: https://console.groq.com/keys\n"
+            "  2. In this chat, type:\n"
+            "     /key <your_api_key>\n"
+            "     (e.g., /key gsk_abc123...)\n"
+            "  The key will be saved globally and activate immediately."
+        )

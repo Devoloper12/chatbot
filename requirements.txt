@@ -7,6 +7,9 @@ groq>=0.11.0
 # HTTP client for OpenRouter and Ollama APIs
 requests>=2.28.0
 
+# SSL Certificate verification for macOS & Linux
+certifi>=2023.7.22
+
 # Environment variables loader
 python-dotenv>=1.0.0
 

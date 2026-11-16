@@ -14,6 +14,7 @@ setup(
     install_requires=[
         "groq>=0.11.0",
         "requests>=2.28.0",
+        "certifi>=2023.7.22",
         "python-dotenv>=1.0.0",
     ],
     entry_points={
