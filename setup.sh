@@ -79,7 +79,9 @@ if [ "$HAS_KEY" = false ]; then
         fi
     fi
 else
-    if [ ! -f ".env" ] && [ -f "$GLOBAL_DIR/.env" ]; then
+    if [ -f ".env" ]; then
+        cp .env "$GLOBAL_DIR/.env" 2>/dev/null || true
+    elif [ -f "$GLOBAL_DIR/.env" ]; then
         cp "$GLOBAL_DIR/.env" .env 2>/dev/null || true
     fi
 fi

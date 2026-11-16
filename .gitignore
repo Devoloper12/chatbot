@@ -2,11 +2,6 @@
 # Git Ignore Configuration
 # =====================================================================
 
-# Environment variables & secrets (NEVER commit your secret API keys!)
-.env
-*.env
-!.env.example
-
 # Local SQLite Database (Contains your conversation history)
 chatbot.db
 *.sqlite3
