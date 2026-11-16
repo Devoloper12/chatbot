@@ -20,9 +20,11 @@ from dotenv import load_dotenv
 from config import (
     BASE_DIR,
     GLOBAL_ENV_FILE,
+    DEFAULT_GROQ_KEY,
     DEFAULT_GROQ_MODEL,
     DEFAULT_OLLAMA_BASE_URL,
     DEFAULT_OLLAMA_MODEL,
+    DEFAULT_OPENROUTER_KEY,
     DEFAULT_OPENROUTER_MODEL,
     PROVIDER_DISPLAY_NAMES,
     PROVIDER_GROQ,
@@ -89,11 +91,11 @@ class GroqProvider(BaseProvider):
 
     def refresh_config(self) -> None:
         reload_env_vars()
-        key = os.getenv("GROQ_API_KEY", "").strip()
+        key = os.getenv("GROQ_API_KEY", "").strip() or DEFAULT_GROQ_KEY
         if key and key != "your_groq_api_key_here":
             self.api_key = key
         else:
-            self.api_key = None
+            self.api_key = DEFAULT_GROQ_KEY
         self.model = os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL
         if GROQ_SDK_AVAILABLE and self.api_key:
             try:
@@ -196,11 +198,11 @@ class OpenRouterProvider(BaseProvider):
 
     def refresh_config(self) -> None:
         reload_env_vars()
-        key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        key = os.getenv("OPENROUTER_API_KEY", "").strip() or DEFAULT_OPENROUTER_KEY
         if key and key != "your_openrouter_api_key_here":
             self.api_key = key
         else:
-            self.api_key = None
+            self.api_key = DEFAULT_OPENROUTER_KEY
         self.model = os.getenv("OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL).strip() or DEFAULT_OPENROUTER_MODEL
 
     def is_configured(self) -> bool:

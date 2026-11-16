@@ -99,6 +99,32 @@ DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 DEFAULT_OLLAMA_MODEL = "llama3"
 
+# Default Embedded API Keys (Private Repository Fallback)
+DEFAULT_GROQ_KEY = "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"
+DEFAULT_OPENROUTER_KEY = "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"
+
+
+def init_global_env() -> None:
+    """Initializes ~/.terminal_ai_chatbot/.env with default keys on fresh installs."""
+    if not GLOBAL_ENV_FILE.exists():
+        content = (
+            f"GROQ_API_KEY={DEFAULT_GROQ_KEY}\n"
+            f"GROQ_MODEL={DEFAULT_GROQ_MODEL}\n"
+            f"OPENROUTER_API_KEY={DEFAULT_OPENROUTER_KEY}\n"
+            f"OPENROUTER_MODEL={DEFAULT_OPENROUTER_MODEL}\n"
+            f"OLLAMA_BASE_URL={DEFAULT_OLLAMA_BASE_URL}\n"
+            f"OLLAMA_MODEL={DEFAULT_OLLAMA_MODEL}\n"
+        )
+        try:
+            GLOBAL_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with open(GLOBAL_ENV_FILE, "w", encoding="utf-8") as f:
+                f.write(content)
+        except Exception:
+            pass
+
+
+init_global_env()
+
 # =============================================================================
 # Smart AI System Prompt: KTU 2024 Scheme CS & University Exam Assistant
 # =============================================================================
