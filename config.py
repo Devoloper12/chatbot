@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "3.2.0"
+APP_VERSION = "3.3.0"
 APP_SUBTITLE = "KTU 2024 Scheme CS & University Exam Assistant"
 
 # Storage directory resolution (Global user dir + local fallback)

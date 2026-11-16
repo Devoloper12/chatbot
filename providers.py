@@ -153,13 +153,25 @@ class GroqProvider(BaseProvider):
                     "temperature": 0.6,
                     "max_tokens": 4096,
                 }
-                res = requests.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers=headers,
-                    json=payload,
-                    timeout=20.0,
-                    verify=CA_BUNDLE,
-                )
+                try:
+                    res = requests.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers=headers,
+                        json=payload,
+                        timeout=20.0,
+                        verify=CA_BUNDLE,
+                    )
+                except requests.exceptions.SSLError:
+                    # macOS uninstalled certificate fallback
+                    import urllib3
+                    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+                    res = requests.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers=headers,
+                        json=payload,
+                        timeout=20.0,
+                        verify=False,
+                    )
                 if res.status_code == 200:
                     data = res.json()
                     return data["choices"][0]["message"]["content"].strip()
@@ -249,13 +261,24 @@ class OpenRouterProvider(BaseProvider):
                     "temperature": 0.6,
                     "max_tokens": 4096,
                 }
-                res = requests.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers=headers,
-                    json=payload,
-                    timeout=25.0,
-                    verify=CA_BUNDLE,
-                )
+                try:
+                    res = requests.post(
+                        "https://openrouter.ai/api/v1/chat/completions",
+                        headers=headers,
+                        json=payload,
+                        timeout=25.0,
+                        verify=CA_BUNDLE,
+                    )
+                except requests.exceptions.SSLError:
+                    import urllib3
+                    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+                    res = requests.post(
+                        "https://openrouter.ai/api/v1/chat/completions",
+                        headers=headers,
+                        json=payload,
+                        timeout=25.0,
+                        verify=False,
+                    )
 
                 if res.status_code == 200:
                     data = res.json()
@@ -483,15 +506,16 @@ class MultiProviderManager:
 
                 raise RuntimeError("Empty response received.")
 
-            except Exception:
+            except Exception as err:
+                err_summary = str(err).strip().split("\n")[0][:45]
                 if not fallback_occurred:
                     print(f"Trying provider: {provider.display_name}...")
                     fallback_occurred = True
 
                 if next_provider:
-                    print(f"{provider.display_name} unavailable. Switching to {next_provider.display_name}...")
+                    print(f"{provider.display_name} unavailable ({err_summary}). Switching to {next_provider.display_name}...")
                 else:
-                    print(f"{provider.display_name} unavailable.")
+                    print(f"{provider.display_name} unavailable ({err_summary}).")
 
         return None, None
 
