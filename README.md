@@ -72,7 +72,14 @@ Current Provider: OpenRouter
 
 ## Quick Start
 
-### 1. Clone & Install
+### 1. Install Directly (No Git Needed)
+
+```bash
+pip install https://github.com/Devoloper12/chatbot/archive/refs/heads/main.zip
+```
+*(Or on Windows if `pip` is blocked: `python -m pip install https://github.com/Devoloper12/chatbot/archive/refs/heads/main.zip`, then run `python -m chatbot`)*
+
+Or clone & install locally:
 
 ```bash
 git clone https://github.com/Devoloper12/chatbot.git
