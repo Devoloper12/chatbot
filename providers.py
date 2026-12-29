@@ -50,13 +50,26 @@ except ImportError:
     GROQ_SDK_AVAILABLE = False
 
 
-def reload_env_vars() -> None:
+def reload_env_vars(override: bool = False) -> None:
     """Reloads environment variables from known .env files."""
-    load_dotenv(override=False)
-    load_dotenv(GLOBAL_ENV_FILE, override=False)
-    load_dotenv(BASE_DIR / ".env", override=False)
-    load_dotenv(Path.home() / ".terminal_ai_chatbot" / ".env", override=False)
-    load_dotenv(Path.home() / ".gemini_chatbot" / ".env", override=False)
+    # Priority order: GLOBAL_ENV_FILE is authoritative when saving via /key
+    candidates = [
+        GLOBAL_ENV_FILE,
+        BASE_DIR / ".env",
+        Path.cwd() / ".env",
+        Path.home() / ".gemini_chatbot" / ".env",
+    ]
+    # Deduplicate preserving order
+    unique_paths: List[Path] = []
+    for p in candidates:
+        if p not in unique_paths:
+            unique_paths.append(p)
+
+    # With override=False, first loaded wins; with override=True, last loaded wins.
+    ordered = reversed(unique_paths) if override else unique_paths
+    for p in ordered:
+        if p.exists():
+            load_dotenv(p, override=override)
 
 
 class BaseProvider:

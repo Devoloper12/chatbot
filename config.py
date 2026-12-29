@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.4.0"
 APP_SUBTITLE = "KTU 2024 Scheme CS & University Exam Assistant"
 
 # Storage directory resolution (Global user dir + local fallback)
@@ -44,8 +44,10 @@ EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
 def save_api_key_to_env(key_name: str, key_val: str) -> None:
     """
     Saves an API key permanently to the global user environment file
-    (~/.terminal_ai_chatbot/.env) and the local workspace .env if present.
+    (~/.terminal_ai_chatbot/.env) and the local workspace .env if present,
+    and updates os.environ immediately for the current session.
     """
+    os.environ[key_name] = key_val
     targets = [GLOBAL_ENV_FILE]
     local_env = BASE_DIR / ".env"
     if local_env != GLOBAL_ENV_FILE:
@@ -166,7 +168,10 @@ Rules:
    - Do not add compile commands (e.g. gcc commands) unless requested.
 5. For Explanations:
    - Explain simply and clearly, suitable for viva and lab exams.
-6. When unsure, provide the shortest, most useful, and exam-accurate answer.
+6. For Comparisons, Differences, Complexities, and Structured Data:
+   - Whenever the user asks for differences (e.g., "difference between X and Y"), comparisons, time/space complexities, truth tables, or scheduling/trace tables, ALWAYS present the answer using a clean Markdown table (`| Column 1 | Column 2 |`).
+   - Keep table cell text concise and clear so it fits neatly in a terminal.
+7. When unsure, provide the shortest, most useful, and exam-accurate answer.
 
 Examples:
 

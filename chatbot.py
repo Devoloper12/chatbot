@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 
 from config import BASE_DIR, APP_NAME, APP_VERSION, GLOBAL_ENV_FILE, save_api_key_to_env
 from database import ChatDatabase
+from formatter import format_response
 from providers import MultiProviderManager, reload_env_vars
 
 
@@ -31,24 +32,25 @@ Commands:
 """)
 
 
+def _save_and_activate_key(target: str, clean_key: str, provider_manager: MultiProviderManager) -> str:
+    """Persists an API key for the given provider and activates it immediately."""
+    var_name = "OPENROUTER_API_KEY" if target == "openrouter" else "GROQ_API_KEY"
+    save_api_key_to_env(var_name, clean_key)
+    reload_env_vars(override=True)
+    provider_manager.providers[target].refresh_config()
+    provider_manager.current_provider_name = target
+    label = provider_manager.providers[target].display_name
+    return f"{label} API key saved to ~/.terminal_ai_chatbot/.env and activated!"
+
+
 def apply_and_save_key(key: str, provider_manager: MultiProviderManager) -> str:
     """Applies and saves an API key globally to ~/.terminal_ai_chatbot/.env."""
     clean = key.strip()
     if not clean or len(clean) < 15:
         return "Invalid key provided (too short). Key was not saved."
 
-    if clean.startswith("sk-or-"):
-        save_api_key_to_env("OPENROUTER_API_KEY", clean)
-        reload_env_vars()
-        provider_manager.providers["openrouter"].refresh_config()
-        provider_manager.current_provider_name = "openrouter"
-        return "[✔] OpenRouter API key saved to ~/.terminal_ai_chatbot/.env and activated!"
-    else:
-        save_api_key_to_env("GROQ_API_KEY", clean)
-        reload_env_vars()
-        provider_manager.providers["groq"].refresh_config()
-        provider_manager.current_provider_name = "groq"
-        return "[✔] Groq API key saved to ~/.terminal_ai_chatbot/.env and activated!"
+    target = "openrouter" if clean.startswith("sk-or-") else "groq"
+    return _save_and_activate_key(target, clean, provider_manager)
 
 
 def ensure_api_keys(provider_manager: MultiProviderManager):
@@ -164,13 +166,9 @@ def main():
                 if len(parts) == 3:
                     target = parts[1].lower()
                     val = parts[2].strip()
-                    if target in ("groq", "openrouter"):
-                        var_name = "GROQ_API_KEY" if target == "groq" else "OPENROUTER_API_KEY"
-                        save_api_key_to_env(var_name, val)
-                        reload_env_vars()
-                        provider_manager.providers[target].refresh_config()
-                        provider_manager.current_provider_name = target
-                        print(f"\n[✔] {target.title()} API key saved and activated!\n")
+                    if target in ("groq", "openrouter") and len(val) >= 15:
+                        msg = _save_and_activate_key(target, val, provider_manager)
+                        print(f"\n{msg}\n")
                         continue
                 print("\nUsage: /setkey groq <key>  or  /setkey openrouter <key>\n")
                 continue
@@ -182,8 +180,8 @@ def main():
                 print("\n[Chat history cleared]\n")
                 continue
 
-            # Process AI query with multi-provider fallback
-            response, winning_provider = provider_manager.generate(user_input, history)
+            # Process AI query with multi-provider fallback (cap context to last 20 messages)
+            response, winning_provider = provider_manager.generate(user_input, history[-20:])
 
             if response:
                 # Save to database memory and local history
@@ -192,7 +190,8 @@ def main():
                 history.append({"role": "user", "content": user_input})
                 history.append({"role": "bot", "content": response})
 
-                print(f"\nBot:\n\n{response}\n\nCurrent Provider: {winning_provider}\n")
+                formatted = format_response(response)
+                print(f"\nBot:\n\n{formatted}\n\nCurrent Provider: {winning_provider}\n")
             else:
                 print(f"\n{provider_manager.get_failure_summary()}\n")
 
