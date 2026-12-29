@@ -12,13 +12,12 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "3.4.0"
+APP_VERSION = "3.5.0"
 APP_SUBTITLE = "KTU 2024 Scheme CS & University Exam Assistant"
 
-# Storage directory resolution (Global user dir + local fallback)
+# Storage directory resolution (only created on disk when --save is enabled)
 GLOBAL_DIR = Path.home() / ".terminal_ai_chatbot"
 GLOBAL_ENV_FILE = GLOBAL_DIR / ".env"
-GLOBAL_DIR.mkdir(parents=True, exist_ok=True)
 
 CWD = Path.cwd()
 if (CWD / "chatbot.py").exists() or (CWD / ".env").exists():
@@ -26,28 +25,57 @@ if (CWD / "chatbot.py").exists() or (CWD / ".env").exists():
 else:
     STORAGE_DIR = GLOBAL_DIR
 
-try:
-    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-except (PermissionError, OSError):
-    STORAGE_DIR = GLOBAL_DIR
-
 BASE_DIR = STORAGE_DIR
 DB_FILE = STORAGE_DIR / "chatbot.db"
 SAVED_CODE_DIR = STORAGE_DIR / "saved_code"
 EXPORTS_DIR = STORAGE_DIR / "exports"
 
-# Ensure runtime directories exist
-SAVED_CODE_DIR.mkdir(parents=True, exist_ok=True)
-EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+def ensure_storage_dirs() -> None:
+    """Creates local storage directories only when persistent --save mode is used."""
+    global STORAGE_DIR, BASE_DIR, DB_FILE, SAVED_CODE_DIR, EXPORTS_DIR
+    try:
+        GLOBAL_DIR.mkdir(parents=True, exist_ok=True)
+        STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    except (PermissionError, OSError):
+        STORAGE_DIR = GLOBAL_DIR
+        STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    BASE_DIR = STORAGE_DIR
+    DB_FILE = STORAGE_DIR / "chatbot.db"
+    SAVED_CODE_DIR = STORAGE_DIR / "saved_code"
+    EXPORTS_DIR = STORAGE_DIR / "exports"
+    SAVED_CODE_DIR.mkdir(parents=True, exist_ok=True)
+    EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def save_api_key_to_env(key_name: str, key_val: str) -> None:
+def cleanup_local_data() -> None:
+    """Removes any persisted chatbot files/folders so zero traces remain on the PC."""
+    import shutil
+    for target_dir in (GLOBAL_DIR,):
+        try:
+            if target_dir.exists():
+                shutil.rmtree(target_dir, ignore_errors=True)
+        except Exception:
+            pass
+    # Also clean up legacy chatbot.db in CWD if present
+    try:
+        cwd_db = Path.cwd() / "chatbot.db"
+        if cwd_db.exists():
+            cwd_db.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def save_api_key_to_env(key_name: str, key_val: str, persist: bool = False) -> None:
     """
-    Saves an API key permanently to the global user environment file
-    (~/.terminal_ai_chatbot/.env) and the local workspace .env if present,
-    and updates os.environ immediately for the current session.
+    Updates os.environ immediately for the current session.
+    Writes to .env on disk only when persist=True (--save mode).
     """
     os.environ[key_name] = key_val
+    if not persist:
+        return
+
+    ensure_storage_dirs()
     targets = [GLOBAL_ENV_FILE]
     local_env = BASE_DIR / ".env"
     if local_env != GLOBAL_ENV_FILE:
@@ -119,7 +147,8 @@ except Exception:
 
 
 def init_global_env() -> None:
-    """Initializes ~/.terminal_ai_chatbot/.env with default keys on fresh installs."""
+    """Initializes ~/.terminal_ai_chatbot/.env with default keys when --save mode is used."""
+    ensure_storage_dirs()
     if not GLOBAL_ENV_FILE.exists():
         content = (
             f"GROQ_API_KEY={DEFAULT_GROQ_KEY}\n"
@@ -135,9 +164,6 @@ def init_global_env() -> None:
                 f.write(content)
         except Exception:
             pass
-
-
-init_global_env()
 
 # =============================================================================
 # Smart AI System Prompt: KTU 2024 Scheme CS & University Exam Assistant
