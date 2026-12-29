@@ -56,6 +56,13 @@ Current Provider: Groq
 | `/exit` | Prompt for optional error `.txt` path to enter watched mode, or exit |
 | `/quit` | Exit the chatbot completely |
 
+CLI flags:
+- `chatbot -c "stack program in C"` — Print raw code only (safe for `> stack.c`)
+- `chatbot -s "find all .c files"` — Generate a shell command and prompt `[E]xecute, [D]escribe, [A]bort`
+- `chatbot --file qn.txt` — Solve question(s) in a text file and write the answer into it
+- `chatbot --watch errors.txt` — Launch directly into silent watched terminal mode
+- `chatbot --save` — Persist chat history and API keys to `~/.terminal_ai_chatbot`
+
 ---
 
 ## Fallback Example

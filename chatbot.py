@@ -8,6 +8,7 @@ A minimalist terminal chatbot with multi-provider automatic fallback
 import atexit
 from datetime import datetime
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -320,6 +321,77 @@ def _watch_terminal_subprocess(
             )
 
 
+CODE_ONLY_PROMPT = (
+    "Return ONLY raw, runnable source code that satisfies the request. "
+    "Do not include markdown code fences (```), explanations, introductory text, "
+    "or compile commands. Output code only."
+)
+
+SHELL_CMD_PROMPT = (
+    "Return ONLY a single shell command for the specified OS and shell. "
+    "Do not include markdown code fences (```), explanations, or extra text. "
+    "Output the exact command only."
+)
+
+
+def _strip_code_fences(text: str) -> str:
+    """Extracts inner content if an LLM wrapped output in markdown code fences."""
+    cleaned = text.strip()
+    match = re.search(r"```[a-zA-Z0-9_+\- ]*\n(.*?)```", cleaned, re.DOTALL)
+    if match:
+        return match.group(1).strip("\n")
+    return cleaned.strip("`").strip()
+
+
+def run_code_only_mode(prompt: str, provider_manager: MultiProviderManager) -> int:
+    """Prints ONLY raw generated code to stdout (clean for redirection > file)."""
+    response, _ = provider_manager.generate(
+        prompt, [], silent=True, system_prompt=CODE_ONLY_PROMPT
+    )
+    if not response:
+        print(provider_manager.get_failure_summary(), file=sys.stderr)
+        return 1
+    print(_strip_code_fences(response))
+    return 0
+
+
+def run_shell_command_mode(prompt: str, provider_manager: MultiProviderManager) -> int:
+    """Generates a single shell command and prompts [E]xecute, [D]escribe, [A]bort."""
+    shell_hint = os.environ.get("COMSPEC", "cmd.exe") if os.name == "nt" else os.environ.get("SHELL", "/bin/bash")
+    full_prompt = f"OS: {sys.platform}\nShell: {shell_hint}\nTask: {prompt}"
+    response, _ = provider_manager.generate(
+        full_prompt, [], silent=True, system_prompt=SHELL_CMD_PROMPT
+    )
+    if not response:
+        print(provider_manager.get_failure_summary(), file=sys.stderr)
+        return 1
+
+    command = _strip_code_fences(response).splitlines()[0].strip()
+    if not command:
+        print("Error: No command generated.", file=sys.stderr)
+        return 1
+
+    print(command)
+    while True:
+        try:
+            choice = input("[E]xecute, [D]escribe, [A]bort: ").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return 0
+
+        if choice in ("e", "execute"):
+            res = subprocess.run(command, shell=True)
+            return res.returncode
+        if choice in ("d", "describe"):
+            desc_prompt = f"Briefly explain what this command does in 1-3 short lines:\n{command}"
+            desc, _ = provider_manager.generate(desc_prompt, [], silent=True)
+            print(format_response(desc) if desc else "Unable to describe command.")
+            continue
+        if choice in ("a", "abort", ""):
+            return 0
+        print("Please enter e, d, or a.")
+
+
 def _cleanup_ephemeral_state(
     history: List[Dict[str, str]],
     session_env_keys: Set[str],
@@ -340,13 +412,41 @@ def main():
         print(f"{APP_NAME} {APP_VERSION}")
         return
     if "--help" in args or "-h" in args:
-        print("Usage: chatbot [--save] [--file <input.txt> [output.txt]] [--watch <errors.txt>] [--version] [--help]\n")
-        print("By default, conversations and session details are kept in memory only")
+        print("Usage: chatbot [-c|--code <prompt>] [-s|--shell <prompt>] [--save]")
+        print("               [--file <input.txt> [output.txt]] [--watch <errors.txt>] [--version] [--help]\n")
+        print("Modes:")
+        print("  -c, --code <prompt>    Output raw code only (safe for > file.c)")
+        print("  -s, --shell <prompt>   Generate a shell command and prompt [E]xecute, [D]escribe, [A]bort")
+        print("  --file <path>          Solve questions in a text file and write the solution back")
+        print("  --watch <path>         Run watched terminal mode and log AI fixes only to <path>")
+        print("  --save                 Persist chat history and API keys to ~/.terminal_ai_chatbot")
+        print("\nBy default, conversations and session details are kept in memory only")
         print("and cleared automatically when the terminal closes.")
-        print("Pass --save to persist chat history and API keys to ~/.terminal_ai_chatbot.")
-        print("Pass --file <path> to solve questions in a text file and write the solution back.")
-        print("Pass --watch <path> to run watched terminal mode and log AI fixes only to <path>.")
         return
+
+    # Extract optional -c/--code or -s/--shell one-shot mode
+    code_mode = False
+    shell_mode = False
+    prompt_parts: List[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in ("-c", "--code"):
+            code_mode = True
+            i += 1
+        elif tok in ("-s", "--shell"):
+            shell_mode = True
+            i += 1
+        elif tok in ("--file", "--watch"):
+            # Skip flag and its path argument(s) when collecting prompt words
+            i += 2
+            if tok == "--file" and i < len(args) and not args[i].startswith("-"):
+                i += 1
+        elif tok == "--save":
+            i += 1
+        else:
+            prompt_parts.append(tok)
+            i += 1
 
     # Extract optional CLI --file <input> [output]
     cli_file_args: Optional[Tuple[Path, Optional[Path]]] = None
@@ -407,6 +507,21 @@ def main():
         history = [{"role": m["role"], "content": m["content"]} for m in raw_history]
 
     try:
+        if code_mode or shell_mode:
+            prompt_text = " ".join(prompt_parts).strip()
+            if not prompt_text:
+                flag = "-c/--code" if code_mode else "-s/--shell"
+                print(f"Error: {flag} requires a prompt.", file=sys.stderr)
+                return
+            if code_mode:
+                rc = run_code_only_mode(prompt_text, provider_manager)
+            else:
+                rc = run_shell_command_mode(prompt_text, provider_manager)
+            if rc != 0:
+                run_cleanup()
+                sys.exit(rc)
+            return
+
         if cli_file_args is not None:
             solve_text_file(
                 cli_file_args[0],

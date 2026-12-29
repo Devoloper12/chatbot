@@ -467,6 +467,7 @@ class MultiProviderManager:
         user_message: str,
         conversation_history: List[Dict[str, str]],
         silent: bool = False,
+        system_prompt: Optional[str] = None,
     ) -> Tuple[Optional[str], Optional[str]]:
         """
         Generates a response using the current provider, with automatic fallback
@@ -476,7 +477,8 @@ class MultiProviderManager:
         Returns (response_text, winning_provider_display_name).
         """
         # Build prompt messages
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        active_prompt = system_prompt if system_prompt is not None else SYSTEM_PROMPT
+        messages = [{"role": "system", "content": active_prompt}]
         for m in conversation_history:
             role = "assistant" if m.get("role") in ("bot", "assistant") else "user"
             messages.append({"role": role, "content": m.get("content", "")})
