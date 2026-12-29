@@ -25,6 +25,13 @@ from config import (
 from database import ChatDatabase
 from formatter import format_response
 from providers import MultiProviderManager, reload_env_vars
+from watcher import (
+    append_error_entry,
+    has_posix_pty,
+    has_winpty,
+    run_posix_pty_watch,
+    run_windows_conpty_watch,
+)
 
 
 def print_help(persist: bool = False):
@@ -209,37 +216,13 @@ def _append_error_suggestion(
     provider_manager: MultiProviderManager,
 ) -> None:
     """Calls AI silently and appends the error and fix suggestion only to error_file."""
-    trimmed_error = error_text.strip() or f"Command exited with status {returncode}"
-    prompt = (
-        "A terminal command failed. Give a concise, direct fix (1-4 lines or the exact corrected command).\n"
-        f"OS: {sys.platform}\n"
-        f"Command: {command}\n"
-        f"Exit Code: {returncode}\n"
-        f"Error Output:\n{trimmed_error[:2000]}"
+    append_error_entry(
+        error_file,
+        error_text or f"Command exited with status {returncode}",
+        provider_manager,
+        command=command,
+        returncode=returncode,
     )
-
-    response, _ = provider_manager.generate(prompt, [], silent=True)
-    if response:
-        suggestion = format_response(response)
-    else:
-        suggestion = "Unable to generate AI suggestion (no AI provider available)."
-
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    entry = (
-        "------------------------------------------------------------\n"
-        f"Time: {timestamp}\n"
-        f"Command: {command}\n"
-        f"Exit Code: {returncode}\n\n"
-        f"Error:\n{trimmed_error}\n\n"
-        f"Suggested Fix:\n{suggestion}\n"
-        "------------------------------------------------------------\n\n"
-    )
-    try:
-        error_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(error_file, "a", encoding="utf-8") as f:
-            f.write(entry)
-    except OSError:
-        pass
 
 
 def watch_terminal(
@@ -248,10 +231,27 @@ def watch_terminal(
 ) -> str:
     """
     Runs a live watched terminal session.
+    - On Linux/macOS: uses built-in PTY so `ssh username@ip`, `su`, `sudo`,
+      `vim`, and `nano` work seamlessly while logging errors silently to error_file.
+    - On Windows: uses ConPTY (`pywinpty`) if installed; otherwise falls back to
+      the built-in subprocess watcher.
+    """
+    if has_posix_pty() and sys.stdin.isatty():
+        return run_posix_pty_watch(error_file, provider_manager)
+    if os.name == "nt" and has_winpty() and sys.stdin.isatty():
+        return run_windows_conpty_watch(error_file, provider_manager)
+
+    return _watch_terminal_subprocess(error_file, provider_manager)
+
+
+def _watch_terminal_subprocess(
+    error_file: Path,
+    provider_manager: MultiProviderManager,
+) -> str:
+    """
+    Subprocess fallback watcher (used on non-TTY pipes or Windows without pywinpty).
     Normal command output prints to the terminal as usual.
-    When a command fails, the AI fix suggestion is written ONLY to error_file
-    (nothing from the AI is printed in the terminal).
-    Returns 'chat' to return to You: mode, or 'quit' to exit completely.
+    When a command fails, the AI fix suggestion is written ONLY to error_file.
     """
     try:
         error_file.parent.mkdir(parents=True, exist_ok=True)
