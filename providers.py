@@ -466,11 +466,13 @@ class MultiProviderManager:
         self,
         user_message: str,
         conversation_history: List[Dict[str, str]],
+        silent: bool = False,
     ) -> Tuple[Optional[str], Optional[str]]:
         """
         Generates a response using the current provider, with automatic fallback
         through the remaining providers in priority order.
 
+        When silent=True, suppresses all provider status prints in the terminal.
         Returns (response_text, winning_provider_display_name).
         """
         # Build prompt messages
@@ -496,22 +498,20 @@ class MultiProviderManager:
             # If not configured (e.g. missing API key)
             if not provider.is_configured():
                 if not fallback_occurred:
-                    print(f"Trying provider: {provider.display_name}...")
+                    if not silent:
+                        print(f"Trying provider: {provider.display_name}...")
                     fallback_occurred = True
-                if next_provider:
-                    print(f"{provider.display_name} unavailable. Switching to {next_provider.display_name}...")
-                else:
-                    print(f"{provider.display_name} unavailable.")
+                if not silent:
+                    if next_provider:
+                        print(f"{provider.display_name} unavailable. Switching to {next_provider.display_name}...")
+                    else:
+                        print(f"{provider.display_name} unavailable.")
                 continue
 
             try:
-                # If we are failing over, show which provider is being tried
-                if fallback_occurred and i > 0:
-                    pass
-
                 content = provider.generate(messages)
                 if content:
-                    if fallback_occurred:
+                    if fallback_occurred and not silent:
                         print("Response received.")
                     # Remember last working provider
                     self.current_provider_name = provider.name
@@ -522,13 +522,15 @@ class MultiProviderManager:
             except Exception as err:
                 err_summary = str(err).strip().split("\n")[0][:45]
                 if not fallback_occurred:
-                    print(f"Trying provider: {provider.display_name}...")
+                    if not silent:
+                        print(f"Trying provider: {provider.display_name}...")
                     fallback_occurred = True
 
-                if next_provider:
-                    print(f"{provider.display_name} unavailable ({err_summary}). Switching to {next_provider.display_name}...")
-                else:
-                    print(f"{provider.display_name} unavailable ({err_summary}).")
+                if not silent:
+                    if next_provider:
+                        print(f"{provider.display_name} unavailable ({err_summary}). Switching to {next_provider.display_name}...")
+                    else:
+                        print(f"{provider.display_name} unavailable ({err_summary}).")
 
         return None, None
 

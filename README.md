@@ -45,6 +45,7 @@ Current Provider: Groq
 |---|---|
 | `/key` | View, set, or update your API key directly in terminal |
 | `/file <path>` | Read question(s) from a text file and write the solution into it |
+| `/watch <path>` | Switch to watched terminal mode; writes AI error fixes silently to `<path>` |
 | `/provider` | Display the current active provider and model |
 | `/showproviders` | List all providers, priority, and configuration status |
 | `/groq` | Manually switch active provider to Groq |
@@ -52,7 +53,8 @@ Current Provider: Groq
 | `/ollama` | Manually switch active provider to Ollama |
 | `/clear` | Clear the current conversation history |
 | `/help` | Show available commands |
-| `/exit` | Exit the chatbot (also `exit`, `quit`, `:q`) |
+| `/exit` | Prompt for optional error `.txt` path to enter watched mode, or exit |
+| `/quit` | Exit the chatbot completely |
 
 ---
 

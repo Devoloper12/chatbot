@@ -6,9 +6,11 @@ A minimalist terminal chatbot with multi-provider automatic fallback
 """
 
 import atexit
+from datetime import datetime
 import os
 import shlex
 import signal
+import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
@@ -32,6 +34,7 @@ def print_help(persist: bool = False):
 Commands ({mode_note}):
   /key            - View or update your AI API key
   /file <path>    - Read question from text file and write solution to it
+  /watch <path>   - Watched terminal mode (writes error fixes only to <path>)
   /provider       - Display current active provider
   /showproviders  - Show all providers, status, and priority
   /groq           - Switch to Groq (Primary)
@@ -39,7 +42,8 @@ Commands ({mode_note}):
   /ollama         - Switch to Ollama (Fallback)
   /clear          - Clear current conversation history
   /help           - Show this help message
-  /exit           - Exit the chatbot
+  /exit           - Enter watched terminal mode (or press Enter to exit)
+  /quit           - Exit the chatbot completely
 """)
 
 
@@ -197,6 +201,125 @@ def solve_text_file(
     return True
 
 
+def _append_error_suggestion(
+    error_file: Path,
+    command: str,
+    returncode: int,
+    error_text: str,
+    provider_manager: MultiProviderManager,
+) -> None:
+    """Calls AI silently and appends the error and fix suggestion only to error_file."""
+    trimmed_error = error_text.strip() or f"Command exited with status {returncode}"
+    prompt = (
+        "A terminal command failed. Give a concise, direct fix (1-4 lines or the exact corrected command).\n"
+        f"OS: {sys.platform}\n"
+        f"Command: {command}\n"
+        f"Exit Code: {returncode}\n"
+        f"Error Output:\n{trimmed_error[:2000]}"
+    )
+
+    response, _ = provider_manager.generate(prompt, [], silent=True)
+    if response:
+        suggestion = format_response(response)
+    else:
+        suggestion = "Unable to generate AI suggestion (no AI provider available)."
+
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    entry = (
+        "------------------------------------------------------------\n"
+        f"Time: {timestamp}\n"
+        f"Command: {command}\n"
+        f"Exit Code: {returncode}\n\n"
+        f"Error:\n{trimmed_error}\n\n"
+        f"Suggested Fix:\n{suggestion}\n"
+        "------------------------------------------------------------\n\n"
+    )
+    try:
+        error_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(error_file, "a", encoding="utf-8") as f:
+            f.write(entry)
+    except OSError:
+        pass
+
+
+def watch_terminal(
+    error_file: Path,
+    provider_manager: MultiProviderManager,
+) -> str:
+    """
+    Runs a live watched terminal session.
+    Normal command output prints to the terminal as usual.
+    When a command fails, the AI fix suggestion is written ONLY to error_file
+    (nothing from the AI is printed in the terminal).
+    Returns 'chat' to return to You: mode, or 'quit' to exit completely.
+    """
+    try:
+        error_file.parent.mkdir(parents=True, exist_ok=True)
+        if not error_file.exists():
+            error_file.write_text("", encoding="utf-8")
+    except OSError as err:
+        print(f"\nError: Cannot open error suggestion file {error_file}: {err}\n")
+        return "chat"
+
+    cwd = Path.cwd()
+    prompt_suffix = "> " if os.name == "nt" else "$ "
+
+    while True:
+        try:
+            cmd_line = input(f"{cwd}{prompt_suffix}").strip()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return "quit"
+
+        if not cmd_line:
+            continue
+
+        lower_cmd = cmd_line.lower()
+        if lower_cmd in ("/quit", "quit"):
+            return "quit"
+        if lower_cmd == "chat":
+            return "chat"
+
+        # Handle persistent directory changes
+        if lower_cmd == "cd" or lower_cmd.startswith("cd "):
+            target = cmd_line[2:].strip().strip("\"'")
+            new_dir = Path.home() if not target else Path(target).expanduser()
+            if not new_dir.is_absolute():
+                new_dir = (cwd / new_dir).resolve()
+            if new_dir.exists() and new_dir.is_dir():
+                cwd = new_dir
+            else:
+                err_msg = f"The system cannot find the path specified: {target}"
+                print(err_msg)
+                _append_error_suggestion(error_file, cmd_line, 1, err_msg, provider_manager)
+            continue
+
+        try:
+            result = subprocess.run(
+                cmd_line,
+                shell=True,
+                cwd=str(cwd),
+                capture_output=True,
+                text=True,
+            )
+        except Exception as err:
+            err_msg = str(err)
+            print(err_msg, file=sys.stderr)
+            _append_error_suggestion(error_file, cmd_line, 1, err_msg, provider_manager)
+            continue
+
+        if result.stdout:
+            print(result.stdout, end="")
+        if result.stderr:
+            print(result.stderr, end="", file=sys.stderr)
+
+        if result.returncode != 0:
+            combined_error = (result.stderr or result.stdout or "").strip()
+            _append_error_suggestion(
+                error_file, cmd_line, result.returncode, combined_error, provider_manager
+            )
+
+
 def _cleanup_ephemeral_state(
     history: List[Dict[str, str]],
     session_env_keys: Set[str],
@@ -217,11 +340,12 @@ def main():
         print(f"{APP_NAME} {APP_VERSION}")
         return
     if "--help" in args or "-h" in args:
-        print("Usage: chatbot [--save] [--file <input.txt> [output.txt]] [--version] [--help]\n")
+        print("Usage: chatbot [--save] [--file <input.txt> [output.txt]] [--watch <errors.txt>] [--version] [--help]\n")
         print("By default, conversations and session details are kept in memory only")
         print("and cleared automatically when the terminal closes.")
         print("Pass --save to persist chat history and API keys to ~/.terminal_ai_chatbot.")
         print("Pass --file <path> to solve questions in a text file and write the solution back.")
+        print("Pass --watch <path> to run watched terminal mode and log AI fixes only to <path>.")
         return
 
     # Extract optional CLI --file <input> [output]
@@ -235,6 +359,16 @@ def main():
         in_p = Path(file_tokens[0].strip("\"'")).expanduser()
         out_p = Path(file_tokens[1].strip("\"'")).expanduser() if len(file_tokens) > 1 else None
         cli_file_args = (in_p, out_p)
+
+    # Extract optional CLI --watch <errors.txt>
+    cli_watch_path: Optional[Path] = None
+    if "--watch" in args:
+        idx = args.index("--watch")
+        watch_tokens = [a for a in args[idx + 1 :] if not a.startswith("-")]
+        if not watch_tokens:
+            print("Error: --watch requires a text file path.")
+            return
+        cli_watch_path = Path(watch_tokens[0].strip("\"'")).expanduser()
 
     persist = "--save" in args
     history: List[Dict[str, str]] = []
@@ -284,6 +418,11 @@ def main():
             )
             return
 
+        if cli_watch_path is not None:
+            action = watch_terminal(cli_watch_path, provider_manager)
+            if action == "quit":
+                return
+
         while True:
             try:
                 user_input = input("You: ").strip()
@@ -293,8 +432,36 @@ def main():
 
                 cmd = user_input.lower()
 
-                if cmd in ("/exit", "exit", "quit", ":q"):
+                if cmd in ("/quit", "quit", ":q"):
                     break
+
+                if cmd in ("/exit", "exit"):
+                    raw_watch = input(
+                        "Enter error suggestion .txt file path (or press Enter to exit without watching): "
+                    ).strip()
+                    if not raw_watch:
+                        break
+                    watch_path, _ = _parse_file_args(raw_watch)
+                    if watch_path is None:
+                        break
+                    action = watch_terminal(watch_path, provider_manager)
+                    if action == "quit":
+                        break
+                    continue
+
+                if cmd == "/watch" or cmd.startswith("/watch "):
+                    raw_watch = user_input[6:].strip()
+                    if not raw_watch:
+                        raw_watch = input(
+                            "Enter error suggestion .txt file path (or press Enter to cancel): "
+                        ).strip()
+                    watch_path, _ = _parse_file_args(raw_watch)
+                    if watch_path is None:
+                        continue
+                    action = watch_terminal(watch_path, provider_manager)
+                    if action == "quit":
+                        break
+                    continue
 
                 if cmd == "/help":
                     print_help(persist=persist)
