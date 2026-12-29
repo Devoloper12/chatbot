@@ -102,7 +102,12 @@ def render_ascii_table(rows: List[List[str]], alignments: Optional[List[str]] = 
         return ""
 
     num_cols = max(len(r) for r in rows)
-    normalized_rows = [r + [""] * (num_cols - len(r)) for r in rows]
+    # Convert HTML <br> tags in table cells into real line breaks
+    normalized_rows = [
+        [re.sub(r"<br\s*/?>", "\n", cell, flags=re.IGNORECASE) for cell in r]
+        + [""] * (num_cols - len(r))
+        for r in rows
+    ]
 
     if not alignments or len(alignments) < num_cols:
         alignments = (alignments or []) + ["left"] * (num_cols - len(alignments or []))
@@ -118,9 +123,12 @@ def render_ascii_table(rows: List[List[str]], alignments: Optional[List[str]] = 
     overhead = 3 * num_cols + 1
     available_content_width = max(num_cols * 6, max_table_width - overhead)
 
-    # Natural max width of each column
+    # Natural max width of each column (measuring longest individual line per cell)
     col_widths = [
-        max((len(row[c]) for row in normalized_rows), default=1)
+        max(
+            (len(sub) for row in normalized_rows for sub in row[c].split("\n")),
+            default=1,
+        )
         for c in range(num_cols)
     ]
     col_widths = [max(w, 3) for w in col_widths]
@@ -139,7 +147,10 @@ def render_ascii_table(rows: List[List[str]], alignments: Optional[List[str]] = 
         wrapped_cells = []
         for c in range(num_cols):
             cell_text = row[c]
-            lines = textwrap.wrap(cell_text, width=col_widths[c]) if cell_text else [""]
+            lines: List[str] = []
+            for segment in cell_text.split("\n"):
+                seg_lines = textwrap.wrap(segment, width=col_widths[c]) if segment.strip() else [""]
+                lines.extend(seg_lines or [""])
             wrapped_cells.append(lines or [""])
 
         row_height = max(len(wc) for wc in wrapped_cells)
