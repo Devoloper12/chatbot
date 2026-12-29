@@ -7,9 +7,11 @@ A minimalist terminal chatbot with multi-provider automatic fallback
 
 import atexit
 import os
+import shlex
 import signal
 import sys
-from typing import Dict, List, Optional, Set
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
 
 from config import (
     APP_NAME,
@@ -29,6 +31,7 @@ def print_help(persist: bool = False):
     print(f"""
 Commands ({mode_note}):
   /key            - View or update your AI API key
+  /file <path>    - Read question from text file and write solution to it
   /provider       - Display current active provider
   /showproviders  - Show all providers, status, and priority
   /groq           - Switch to Groq (Primary)
@@ -107,6 +110,93 @@ def ensure_api_keys(
             sys.exit(0)
 
 
+SOLUTION_MARKER = "\n\nSolution:\n\n"
+
+
+def _parse_file_args(arg_str: str) -> Tuple[Optional[Path], Optional[Path]]:
+    """Parses one or two file paths from user input, preserving Windows backslashes."""
+    raw = arg_str.strip()
+    if not raw:
+        return None, None
+    try:
+        tokens = shlex.split(raw, posix=(os.name != "nt"))
+    except ValueError:
+        tokens = [raw]
+
+    cleaned = [t.strip("\"'") for t in tokens if t.strip("\"'")]
+    if not cleaned:
+        return None, None
+    input_path = Path(cleaned[0]).expanduser()
+    output_path = Path(cleaned[1]).expanduser() if len(cleaned) > 1 else None
+    return input_path, output_path
+
+
+def _read_text_file(path: Path) -> str:
+    """Reads text file content safely across UTF-8 and fallback encodings."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return path.read_text(encoding="latin-1", errors="replace")
+
+
+def solve_text_file(
+    input_path: Path,
+    output_path: Optional[Path],
+    provider_manager: MultiProviderManager,
+    history: List[Dict[str, str]],
+    db: Optional[ChatDatabase] = None,
+    session_id: Optional[int] = None,
+) -> bool:
+    """Reads questions from input_path, solves them, and writes the solution to disk."""
+    if not input_path.exists() or not input_path.is_file():
+        print(f"\nError: File not found: {input_path}\n")
+        return False
+
+    try:
+        raw_content = _read_text_file(input_path)
+    except OSError as err:
+        print(f"\nError reading file: {err}\n")
+        return False
+
+    question_text = raw_content.split(SOLUTION_MARKER, 1)[0].strip()
+    if not question_text:
+        print(f"\nError: File is empty: {input_path}\n")
+        return False
+
+    prompt = f"Answer the following question(s) from the file clearly:\n\n{question_text}"
+    response, winning_provider = provider_manager.generate(prompt, history[-20:])
+    if not response:
+        print(f"\n{provider_manager.get_failure_summary()}\n")
+        return False
+
+    formatted = format_response(response)
+    target_path = output_path if output_path is not None else input_path
+
+    try:
+        if output_path is not None:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(f"{formatted}\n", encoding="utf-8")
+        else:
+            target_path.write_text(
+                f"{question_text}{SOLUTION_MARKER}{formatted}\n", encoding="utf-8"
+            )
+    except OSError as err:
+        print(f"\nError writing solution to {target_path}: {err}\n")
+        return False
+
+    if db is not None and session_id is not None:
+        db.add_message(session_id, "user", prompt)
+        db.add_message(session_id, "bot", response)
+    history.append({"role": "user", "content": prompt})
+    history.append({"role": "bot", "content": response})
+
+    print(
+        f"\nBot:\n\n{formatted}\n\nSolution written to: {target_path}\n"
+        f"Current Provider: {winning_provider}\n"
+    )
+    return True
+
+
 def _cleanup_ephemeral_state(
     history: List[Dict[str, str]],
     session_env_keys: Set[str],
@@ -127,11 +217,24 @@ def main():
         print(f"{APP_NAME} {APP_VERSION}")
         return
     if "--help" in args or "-h" in args:
-        print(f"Usage: chatbot [--save] [--version] [--help]\n")
+        print("Usage: chatbot [--save] [--file <input.txt> [output.txt]] [--version] [--help]\n")
         print("By default, conversations and session details are kept in memory only")
         print("and cleared automatically when the terminal closes.")
         print("Pass --save to persist chat history and API keys to ~/.terminal_ai_chatbot.")
+        print("Pass --file <path> to solve questions in a text file and write the solution back.")
         return
+
+    # Extract optional CLI --file <input> [output]
+    cli_file_args: Optional[Tuple[Path, Optional[Path]]] = None
+    if "--file" in args:
+        idx = args.index("--file")
+        file_tokens = [a for a in args[idx + 1 :] if not a.startswith("-")]
+        if not file_tokens:
+            print("Error: --file requires a text file path.")
+            return
+        in_p = Path(file_tokens[0].strip("\"'")).expanduser()
+        out_p = Path(file_tokens[1].strip("\"'")).expanduser() if len(file_tokens) > 1 else None
+        cli_file_args = (in_p, out_p)
 
     persist = "--save" in args
     history: List[Dict[str, str]] = []
@@ -170,6 +273,17 @@ def main():
         history = [{"role": m["role"], "content": m["content"]} for m in raw_history]
 
     try:
+        if cli_file_args is not None:
+            solve_text_file(
+                cli_file_args[0],
+                cli_file_args[1],
+                provider_manager,
+                history,
+                db=db,
+                session_id=session_id,
+            )
+            return
+
         while True:
             try:
                 user_input = input("You: ").strip()
@@ -212,6 +326,23 @@ def main():
                 if cmd == "/ollama":
                     _, msg = provider_manager.set_provider("ollama")
                     print(f"\n{msg}\n")
+                    continue
+
+                if cmd == "/file" or cmd.startswith("/file "):
+                    raw_arg = user_input[5:].strip()
+                    if not raw_arg:
+                        raw_arg = input("Enter text file path (or press Enter to cancel): ").strip()
+                    in_path, out_path = _parse_file_args(raw_arg)
+                    if in_path is None:
+                        continue
+                    solve_text_file(
+                        in_path,
+                        out_path,
+                        provider_manager,
+                        history,
+                        db=db,
+                        session_id=session_id,
+                    )
                     continue
 
                 if cmd == "/key":

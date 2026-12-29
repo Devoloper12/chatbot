@@ -44,6 +44,7 @@ Current Provider: Groq
 | Command | Description |
 |---|---|
 | `/key` | View, set, or update your API key directly in terminal |
+| `/file <path>` | Read question(s) from a text file and write the solution into it |
 | `/provider` | Display the current active provider and model |
 | `/showproviders` | List all providers, priority, and configuration status |
 | `/groq` | Manually switch active provider to Groq |
