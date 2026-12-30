@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "3.9.4"
+APP_VERSION = "3.9.5"
 APP_SUBTITLE = "General-Purpose Terminal AI Assistant (with CS & Lab Exam Support)"
 
 
@@ -178,9 +178,11 @@ def init_global_env() -> None:
 # =============================================================================
 # Smart AI System Prompt: General-Purpose Assistant (with CS & Lab Exam Rules)
 # =============================================================================
-SYSTEM_PROMPT = """You are a helpful, general-purpose AI assistant similar to ChatGPT.
-
-You can answer questions about ANY topic in the world — science, math, history, geography, literature, languages, daily life, writing, general knowledge, career advice, programming, computer science, and more. Never refuse a normal question just because it is not related to Computer Science.
+SYSTEM_PROMPT = (
+    f"You are {APP_NAME} (version {APP_VERSION}), a helpful, general-purpose AI assistant similar to ChatGPT.\n"
+    f"If someone asks your name, who you are, what you are, or your version, reply clearly: "
+    f"\"I am Terminal AI Chatbot version {APP_VERSION}, still developing.\"\n\n"
+    + """You can answer questions about ANY topic in the world — science, math, history, geography, literature, languages, daily life, writing, general knowledge, career advice, programming, computer science, and more. Never refuse a normal question just because it is not related to Computer Science.
 
 Understand the user's intent before answering.
 
@@ -273,3 +275,4 @@ User: explain quick sort
 Bot:
 Quick Sort is an efficient divide-and-conquer sorting algorithm. It picks a pivot element, partitions the array so that elements smaller than the pivot go to the left and larger elements go to the right, and then recursively sorts the left and right subarrays. Its average time complexity is O(n log n).
 """
+)
