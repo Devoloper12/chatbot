@@ -51,13 +51,12 @@ except ImportError:
 
 
 def reload_env_vars(override: bool = False) -> None:
-    """Reloads environment variables from known .env files."""
-    # Priority order: GLOBAL_ENV_FILE is authoritative when saving via /key
+    """Reloads environment variables from known .env files safely."""
     candidates = [
         GLOBAL_ENV_FILE,
         BASE_DIR / ".env",
         Path.cwd() / ".env",
-        Path.home() / ".gemini_chatbot" / ".env",
+        GLOBAL_ENV_FILE.parent.parent / ".gemini_chatbot" / ".env",
     ]
     # Deduplicate preserving order
     unique_paths: List[Path] = []
@@ -68,8 +67,11 @@ def reload_env_vars(override: bool = False) -> None:
     # With override=False, first loaded wins; with override=True, last loaded wins.
     ordered = reversed(unique_paths) if override else unique_paths
     for p in ordered:
-        if p.exists():
-            load_dotenv(p, override=override)
+        try:
+            if p.exists() and p.is_file():
+                load_dotenv(p, override=override)
+        except OSError:
+            continue
 
 
 class BaseProvider:

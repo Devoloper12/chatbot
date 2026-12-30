@@ -406,7 +406,19 @@ def _cleanup_ephemeral_state(
         cleanup_local_data()
 
 
+def _configure_stdio_encoding() -> None:
+    """Prevents UnicodeEncodeError on Linux terminals running C/POSIX locale."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(errors="replace")
+            except Exception:
+                pass
+
+
 def main():
+    _configure_stdio_encoding()
     args = sys.argv[1:]
     if "--version" in args or "-v" in args:
         print(f"{APP_NAME} {APP_VERSION}")

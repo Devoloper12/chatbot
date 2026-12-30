@@ -12,11 +12,21 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "3.9.1"
+APP_VERSION = "3.9.2"
 APP_SUBTITLE = "KTU 2024 Scheme CS & University Exam Assistant"
 
+
+def _get_home_dir() -> Path:
+    """Safely resolves the user's home directory across Linux/macOS/Windows."""
+    try:
+        return Path.home()
+    except RuntimeError:
+        import tempfile
+        return Path(os.environ.get("HOME") or tempfile.gettempdir())
+
+
 # Storage directory resolution (only created on disk when --save is enabled)
-GLOBAL_DIR = Path.home() / ".terminal_ai_chatbot"
+GLOBAL_DIR = _get_home_dir() / ".terminal_ai_chatbot"
 GLOBAL_ENV_FILE = GLOBAL_DIR / ".env"
 
 CWD = Path.cwd()

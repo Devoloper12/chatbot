@@ -236,6 +236,37 @@ def has_posix_pty() -> bool:
     return os.name != "nt"
 
 
+def _resolve_posix_shell() -> str:
+    """Finds an executable POSIX shell (handles minimal Linux/Docker images)."""
+    import shutil
+    candidates = [os.environ.get("SHELL"), "/bin/bash", "/bin/sh"]
+    for cand in candidates:
+        if not cand:
+            continue
+        if os.path.isabs(cand) and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+        resolved = shutil.which(cand)
+        if resolved:
+            return resolved
+    return "/bin/sh"
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """Writes all bytes to a file descriptor, handling partial writes safely."""
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        try:
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                break
+            written += n
+        except BlockingIOError:
+            time.sleep(0.005)
+        except OSError:
+            break
+
+
 def run_posix_pty_watch(error_file: Path, provider_manager) -> str:
     """
     Runs a real interactive PTY shell on Linux/macOS.
@@ -251,7 +282,7 @@ def run_posix_pty_watch(error_file: Path, provider_manager) -> str:
     if not _ensure_error_file(error_file):
         return "chat"
 
-    shell = os.environ.get("SHELL") or "/bin/bash"
+    shell = _resolve_posix_shell()
     watcher = ErrorStreamWatcher(error_file, provider_manager)
 
     stdin_fd = sys.stdin.fileno()
@@ -269,7 +300,10 @@ def run_posix_pty_watch(error_file: Path, provider_manager) -> str:
     pid, master_fd = pty.fork()
     if pid == 0:
         # Child process: exec the user's real shell
-        os.execvpe(shell, [shell], os.environ.copy())
+        try:
+            os.execvpe(shell, [shell], os.environ.copy())
+        except OSError:
+            os._exit(127)
 
     _copy_winsize(master_fd)
     prev_winch = signal.getsignal(signal.SIGWINCH)
@@ -278,20 +312,24 @@ def run_posix_pty_watch(error_file: Path, provider_manager) -> str:
     except Exception:
         pass
 
+    stdin_open = sys.stdin.isatty() or not sys.stdin.closed
     try:
         if sys.stdin.isatty():
-            old_tty = termios.tcgetattr(stdin_fd)
-            tty.setraw(stdin_fd)
+            try:
+                old_tty = termios.tcgetattr(stdin_fd)
+                tty.setraw(stdin_fd)
+            except Exception:
+                old_tty = None
 
         while True:
             watcher.maybe_flush()
             fds = [master_fd]
-            if sys.stdin.isatty() or not sys.stdin.closed:
+            if stdin_open:
                 fds.append(stdin_fd)
 
             try:
                 readable, _, _ = select.select(fds, [], [], 0.2)
-            except (InterruptedError, OSError):
+            except (InterruptedError, OSError, ValueError):
                 continue
 
             if master_fd in readable:
@@ -301,17 +339,19 @@ def run_posix_pty_watch(error_file: Path, provider_manager) -> str:
                     break
                 if not data:
                     break
-                os.write(stdout_fd, data)
+                _write_all(stdout_fd, data)
                 watcher.feed(data.decode("utf-8", errors="replace"))
 
-            if stdin_fd in readable:
+            if stdin_open and stdin_fd in readable:
                 try:
                     user_bytes = os.read(stdin_fd, 1024)
                 except OSError:
-                    break
+                    stdin_open = False
+                    continue
                 if not user_bytes:
-                    break
-                os.write(master_fd, user_bytes)
+                    stdin_open = False
+                    continue
+                _write_all(master_fd, user_bytes)
     finally:
         if old_tty is not None:
             try:
