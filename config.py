@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "3.9.0"
+APP_VERSION = "3.9.1"
 APP_SUBTITLE = "KTU 2024 Scheme CS & University Exam Assistant"
 
 # Storage directory resolution (only created on disk when --save is enabled)

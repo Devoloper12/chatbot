@@ -24,7 +24,7 @@ from config import (
     save_api_key_to_env,
 )
 from database import ChatDatabase
-from formatter import format_response
+from text_formatter import format_response
 from providers import MultiProviderManager, reload_env_vars
 from watcher import (
     append_error_entry,

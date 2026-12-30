@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from formatter import format_response
+from text_formatter import format_response
 
 
 # ANSI escape sequence pattern (CSI, OSC, and simple 2-byte escapes)
