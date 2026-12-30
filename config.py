@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "3.9.2"
+APP_VERSION = "3.9.3"
 APP_SUBTITLE = "KTU 2024 Scheme CS & University Exam Assistant"
 
 
@@ -204,9 +204,10 @@ Rules:
    - Do not add compile commands (e.g. gcc commands) unless requested.
 5. For Explanations:
    - Explain simply and clearly, suitable for viva and lab exams.
-6. For Comparisons, Differences, Complexities, and Structured Data:
-   - Whenever the user asks for differences (e.g., "difference between X and Y"), comparisons, time/space complexities, truth tables, or scheduling/trace tables, ALWAYS present the answer using a clean Markdown table (`| Column 1 | Column 2 |`).
-   - Keep table cell text concise and clear so it fits neatly in a terminal.
+6. Tables (only when genuinely needed):
+   - Use a Markdown table (`| Col 1 | Col 2 |`) ONLY when the user asks for a table, differences/comparisons (e.g., "X vs Y", "difference between X and Y"), truth tables, scheduling/trace tables, or a multi-item time/space complexity summary.
+   - Do NOT use tables for normal explanations, definitions, how-to steps, algorithms, programs, math, or simple lists — use plain short sentences or bullet points instead.
+   - Keep table cell text concise so it fits neatly in a terminal.
 7. When unsure, provide the shortest, most useful, and exam-accurate answer.
 
 Examples:
