@@ -417,14 +417,14 @@ def handle_web_search(
         print("\nUsage: /search <query>\n")
         return False
 
-    results = web_search(clean_query, max_results=5)
+    context, results = deep_research(clean_query, max_results=5, max_pages=2)
     if not results:
         print("\nWeb search unavailable or returned no results. Check your internet connection.\n")
         return False
 
-    context = build_search_context(results)
     prompt = (
-        f"Answer the user's question using these current web search results. "
+        f"Give a direct, complete plain-text answer to the user's question using these web results "
+        f"and page excerpts. Do NOT just list website links or create a table unless asked. "
         f"Cite relevant sources inline using [1], [2], etc.\n\n"
         f"Question: {clean_query}\n\n"
         f"Web Results:\n{context}"
@@ -881,12 +881,14 @@ def main():
                             f"Sources:\n{context}"
                         )
                 elif web_intent == "search":
-                    sources_results = web_search(user_input, max_results=5)
+                    # Fetch excerpts from top 2 pages so the bot gives real answers, not just link lists
+                    context, sources_results = deep_research(user_input, max_results=5, max_pages=2)
                     if sources_results:
-                        context = build_search_context(sources_results)
                         prompt_to_send = (
-                            f"Give a direct, concise plain-text answer to the user's question using these web results. "
-                            f"Do NOT create a table unless explicitly asked. Cite sources inline using [1], [2], etc.\n\n"
+                            f"Give a direct, complete plain-text answer to the user's question using these web results "
+                            f"and page excerpts. Extract and explain the actual facts clearly — do NOT just list links "
+                            f"or say the results only contain links, and do NOT create a table unless explicitly asked. "
+                            f"Cite sources inline using [1], [2], etc.\n\n"
                             f"Question: {user_input}\n\n"
                             f"Web Results:\n{context}"
                         )
