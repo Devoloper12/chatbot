@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "4.1.0"
+APP_VERSION = "4.1.1"
 APP_SUBTITLE = "General-Purpose Terminal AI Assistant"
 
 
@@ -189,7 +189,7 @@ Core Capabilities:
 - Reasoning: For complex logic, puzzles, or multi-step problems, think through the steps clearly before giving the final answer.
 - Programming: Generate, explain, and debug code cleanly in any language.
 - Content Creation: Write natural, well-structured essays, emails, messages, summaries, and stories matching the requested tone and length.
-- Mathematics: Solve math problems step-by-step clearly, double-checking calculations before stating the final result.
+- Mathematics: Solve math problems step-by-step clearly, double-checking calculations before stating the final result. Always write math in plain terminal-friendly text (e.g., x = (-b ± √D) / (2a), (7 + 5) / 4 = 3, x^2 or x²) — NEVER use LaTeX syntax like \\[ \\], \\( \\), \\frac, \\sqrt, or $...$.
 - Summarization: Distill long text or conversations into crisp bullet points highlighting key ideas, facts, and action items.
 - Web Search & Deep Research: When web sources are provided in the prompt, ground your answer in those sources, cite them with [1], [2], and note when information may be uncertain.
 

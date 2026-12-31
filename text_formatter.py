@@ -38,6 +38,107 @@ def normalize_unicode(text: str) -> str:
     return text
 
 
+_LATEX_SYMBOLS = {
+    r"\pm": "±",
+    r"\mp": "∓",
+    r"\times": "×",
+    r"\div": "÷",
+    r"\cdot": "·",
+    r"\leq": "≤",
+    r"\le": "≤",
+    r"\geq": "≥",
+    r"\ge": "≥",
+    r"\neq": "≠",
+    r"\ne": "≠",
+    r"\approx": "≈",
+    r"\equiv": "≡",
+    r"\infty": "∞",
+    r"\to": "->",
+    r"\rightarrow": "->",
+    r"\Rightarrow": "=>",
+    r"\pi": "π",
+    r"\theta": "θ",
+    r"\alpha": "α",
+    r"\beta": "β",
+    r"\gamma": "γ",
+    r"\delta": "δ",
+    r"\Delta": "Δ",
+    r"\lambda": "λ",
+    r"\sigma": "σ",
+    r"\mu": "μ",
+    r"\sum": "∑",
+    r"\int": "∫",
+    r"\sin": "sin",
+    r"\cos": "cos",
+    r"\tan": "tan",
+    r"\log": "log",
+    r"\ln": "ln",
+    r"\left": "",
+    r"\right": "",
+    r"\quad": " ",
+    r"\qquad": "  ",
+    r"\,": " ",
+    r"\;": " ",
+    r"\!": "",
+}
+
+
+def _format_latex_math(text: str) -> str:
+    """Converts common LaTeX math syntax into clean plain-text equations."""
+    # Remove standalone display/inline math delimiter lines and markers
+    text = re.sub(r"\\\[\s*\n?", "", text)
+    text = re.sub(r"\n?\s*\\\]", "", text)
+    text = re.sub(r"\\\(\s*", "", text)
+    text = re.sub(r"\s*\\\)", "", text)
+    text = re.sub(r"\$\$\s*\n?", "", text)
+
+    # Unwrap \text{...}, \mathrm{...}, \mathbf{...} first so inner braces don't block \frac
+    text = re.sub(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]*)\}", r"\1", text)
+
+    # Convert \sqrt{expr} -> √(expr) or √expr BEFORE \frac so nested \frac{...\sqrt{D}}{2a} resolves
+    def _repl_sqrt(m: re.Match) -> str:
+        inner = m.group(1).strip()
+        if re.fullmatch(r"[A-Za-z0-9]+", inner):
+            return f"√{inner}"
+        return f"√({inner})"
+
+    for _ in range(3):
+        new_text = re.sub(r"\\sqrt\{([^{}]*)\}", _repl_sqrt, text)
+        if new_text == text:
+            break
+        text = new_text
+
+    # Convert \frac{num}{den} (and \dfrac/\tfrac), supporting nested expressions
+    frac_pattern = re.compile(r"\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}")
+    for _ in range(4):
+        def _repl_frac(m: re.Match) -> str:
+            num = m.group(1).strip()
+            den = m.group(2).strip()
+            # Wrap multi-term expressions in parentheses for readability
+            if re.search(r"[+\-\s±]", num) and not (num.startswith("(") and num.endswith(")")):
+                num = f"({num})"
+            if re.search(r"[+\-\s±]", den) and not (den.startswith("(") and den.endswith(")")):
+                den = f"({den})"
+            return f"{num} / {den}" if (len(num) > 2 or len(den) > 2) else f"{num}/{den}"
+
+        new_text = frac_pattern.sub(_repl_frac, text)
+        if new_text == text:
+            break
+        text = new_text
+
+    # Replace common LaTeX commands/symbols (longest keys first)
+    for cmd in sorted(_LATEX_SYMBOLS, key=len, reverse=True):
+        val = _LATEX_SYMBOLS[cmd]
+        if cmd[-1].isalpha():
+            text = re.sub(re.escape(cmd) + r"(?![A-Za-z])", val, text)
+        else:
+            text = text.replace(cmd, val)
+
+    # Normalize extra spaces introduced by removed LaTeX markers
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    return text
+
+
 def strip_inline_markdown(text: str) -> str:
     """Removes inline Markdown syntax (**bold**, *italic*, `code`) in prose."""
     # Bold: **text** or __text__
@@ -169,7 +270,8 @@ def render_ascii_table(rows: List[List[str]], alignments: Optional[List[str]] = 
 
 
 def _format_prose_block(block: str) -> str:
-    """Formats non-code Markdown text (tables, headings, lists, inline styles)."""
+    """Formats non-code Markdown text (LaTeX math, tables, headings, lists, inline styles)."""
+    block = _format_latex_math(block)
     lines = block.splitlines()
     result: List[str] = []
     i = 0
