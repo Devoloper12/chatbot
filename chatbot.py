@@ -65,18 +65,31 @@ from web_tools import (
 )
 
 
-SLASH_COMMANDS = (
-    "/help", "/?", "/bye", "/exit", "/quit",
-    "/provider", "/showproviders", "/model", "/models",
-    "/groq", "/openrouter", "/ollama",
-    "/key", "/setkey",
-    "/new", "/sessions", "/switch", "/clear",
-    "/summarize", "/summary", "/file", "/watch",
-)
+SLASH_COMMANDS_INFO: List[Tuple[str, str]] = [
+    ("/new", "Start a new conversation"),
+    ("/sessions", "List conversations"),
+    ("/switch", "Switch conversation by ID"),
+    ("/summarize", "Summarize current conversation"),
+    ("/model", "View or switch active model"),
+    ("/provider", "Display active provider"),
+    ("/showproviders", "Show all providers and status"),
+    ("/groq", "Switch to Groq (Primary)"),
+    ("/openrouter", "Switch to OpenRouter (Secondary)"),
+    ("/ollama", "Switch to Ollama (Fallback)"),
+    ("/key", "View or update API key"),
+    ("/file", "Solve question(s) in a .txt file"),
+    ("/watch", "Silent watched terminal mode"),
+    ("/clear", "Clear current chat history"),
+    ("/help", "Show help message"),
+    ("/exit", "Enter watched mode or exit"),
+    ("/bye", "Exit chatbot completely"),
+    ("/quit", "Exit chatbot completely"),
+]
+SLASH_COMMANDS = tuple(cmd for cmd, _ in SLASH_COMMANDS_INFO)
 
 
 def _enable_readline_navigation() -> None:
-    """Enables Ollama-style arrow-key history and slash-command Tab completion in RAM."""
+    """Fallback readline navigation (arrow-key history & Tab completion in RAM)."""
     try:
         import readline
     except ImportError:
@@ -91,7 +104,6 @@ def _enable_readline_navigation() -> None:
 
         readline.set_completer(_completer)
         readline.set_completer_delims(" \t\n")
-        # Support both GNU readline and macOS libedit
         doc = readline.__doc__ or ""
         if "libedit" in doc:
             readline.parse_and_bind("bind ^I rl_complete")
@@ -99,6 +111,56 @@ def _enable_readline_navigation() -> None:
             readline.parse_and_bind("tab: complete")
     except Exception:
         pass
+
+
+def _build_prompt_reader():
+    """
+    Returns an interactive prompt reader function:
+    - Uses prompt_toolkit when available on a real TTY for true live Up/Down
+      command history, editing, and instant '/' slash-command dropdown menu.
+    - Falls back cleanly to readline + input() otherwise.
+    All history stays strictly in RAM (zero files written to disk).
+    """
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            from prompt_toolkit import PromptSession
+            from prompt_toolkit.completion import Completer, Completion
+            from prompt_toolkit.history import InMemoryHistory
+            from prompt_toolkit.styles import Style
+
+            class _SlashCompleter(Completer):
+                def get_completions(self, document, complete_event):
+                    text = document.text_before_cursor
+                    if not text.startswith("/") or " " in text:
+                        return
+                    needle = text.lower()
+                    for cmd_name, desc in SLASH_COMMANDS_INFO:
+                        if cmd_name.startswith(needle):
+                            yield Completion(
+                                cmd_name,
+                                start_position=-len(text),
+                                display_meta=desc,
+                            )
+
+            mono_style = Style.from_dict({
+                "completion-menu": "bg:#262626 #e4e4e4",
+                "completion-menu.completion.current": "bg:#e4e4e4 #121212",
+                "completion-menu.meta.completion": "bg:#262626 #9e9e9e",
+                "completion-menu.meta.completion.current": "bg:#e4e4e4 #333333",
+            })
+
+            session = PromptSession(
+                history=InMemoryHistory(),
+                completer=_SlashCompleter(),
+                complete_while_typing=True,
+                style=mono_style,
+            )
+            return lambda prompt_text="You: ": session.prompt(prompt_text)
+        except Exception:
+            pass
+
+    _enable_readline_navigation()
+    return input
 
 
 def print_help(persist: bool = False):
@@ -728,7 +790,7 @@ def main():
         raw_history = db.get_session_messages(session_id)
         history = [{"role": m["role"], "content": m["content"]} for m in raw_history]
 
-    _enable_readline_navigation()
+    read_prompt = _build_prompt_reader()
     # In-memory multi-session store (used when --save is not enabled)
     mem_sessions: Dict[int, Dict[str, object]] = {
         1: {"title": "General Chat", "messages": history}
@@ -770,7 +832,7 @@ def main():
 
         while True:
             try:
-                user_input = input("You: ").strip()
+                user_input = read_prompt("You: ").strip()
 
                 if not user_input:
                     continue

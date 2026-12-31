@@ -13,5 +13,8 @@ certifi>=2023.7.22
 # Environment variables loader
 python-dotenv>=1.0.0
 
+# Interactive terminal navigation (arrow-key history & '/' dropdown menu)
+prompt_toolkit>=3.0.0
+
 # Packaging and entry points
 setuptools>=61.0

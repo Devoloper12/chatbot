@@ -7,7 +7,7 @@ from setuptools import setup
 
 setup(
     name="gemini-terminal-chatbot",
-    version="4.3.0",
+    version="4.3.1",
     description="Multi-provider terminal AI chatbot with automatic fallback (Groq -> OpenRouter -> Ollama)",
     author="Devoloper12",
     py_modules=["chatbot", "config", "database", "providers", "text_formatter", "watcher", "web_tools"],
@@ -16,6 +16,7 @@ setup(
         "requests>=2.28.0",
         "certifi>=2023.7.22",
         "python-dotenv>=1.0.0",
+        "prompt_toolkit>=3.0.0",
     ],
     entry_points={
         "console_scripts": [
