@@ -6,6 +6,7 @@ A minimalist terminal chatbot with multi-provider automatic fallback
 """
 
 import atexit
+from contextlib import contextmanager
 from datetime import datetime
 import os
 import re
@@ -13,8 +14,27 @@ import shlex
 import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
+
+
+@contextmanager
+def _slow_notice(delay: float = 1.0, message: str = "Please wait, your answer is preparing..."):
+    """Prints a plain-text waiting message only if an operation takes longer than `delay` seconds."""
+    shown = threading.Event()
+
+    def _notify():
+        shown.set()
+        print(f"\n{message}", flush=True)
+
+    timer = threading.Timer(delay, _notify)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield shown
+    finally:
+        timer.cancel()
 
 from config import (
     APP_NAME,
@@ -189,7 +209,8 @@ def solve_text_file(
         return False
 
     prompt = f"Answer the following question(s) from the file clearly:\n\n{question_text}"
-    response, winning_provider = provider_manager.generate(prompt, history[-20:])
+    with _slow_notice(1.0):
+        response, winning_provider = provider_manager.generate(prompt, history[-20:])
     if not response:
         print(f"\n{provider_manager.get_failure_summary()}\n")
         return False
@@ -418,24 +439,25 @@ def handle_web_search(
         print("\nUsage: /search <query>\n")
         return False
 
-    context, results, _ = smart_web_search(
-        clean_query, history=history, provider_manager=provider_manager, mode="search",
-        max_results=6, max_pages=4,
-    )
-    if not results:
-        print("\nWeb search unavailable or returned no results. Check your internet connection.\n")
-        return False
+    with _slow_notice(1.0):
+        context, results, _ = smart_web_search(
+            clean_query, history=history, provider_manager=provider_manager, mode="search",
+            max_results=6, max_pages=4,
+        )
+        if not results:
+            print("\nWeb search unavailable or returned no results. Check your internet connection.\n")
+            return False
 
-    today = datetime.now().strftime("%Y-%m-%d")
-    prompt = (
-        f"Today's date is {today}. Give a direct, complete ChatGPT-style answer to the user's question "
-        f"using the web results and relevant page content below. Synthesize the real facts clearly in "
-        f"plain text — do NOT just list links or create a table unless explicitly asked. "
-        f"Cite relevant sources inline using [1], [2], etc.\n\n"
-        f"Question: {clean_query}\n\n"
-        f"Web Sources:\n{context}"
-    )
-    response, winning_provider = provider_manager.generate(prompt, [])
+        today = datetime.now().strftime("%Y-%m-%d")
+        prompt = (
+            f"Today's date is {today}. Give a direct, complete ChatGPT-style answer to the user's question "
+            f"using the web results and relevant page content below. Synthesize the real facts clearly in "
+            f"plain text — do NOT just list links or create a table unless explicitly asked. "
+            f"Cite relevant sources inline using [1], [2], etc.\n\n"
+            f"Question: {clean_query}\n\n"
+            f"Web Sources:\n{context}"
+        )
+        response, winning_provider = provider_manager.generate(prompt, [])
     if not response:
         print(f"\n{provider_manager.get_failure_summary()}\n")
         return False
@@ -465,23 +487,24 @@ def handle_deep_research(
         print("\nUsage: /research <topic>\n")
         return False
 
-    context, results, _ = smart_web_search(
-        clean_topic, history=history, provider_manager=provider_manager, mode="research",
-        max_results=7, max_pages=5,
-    )
-    if not results:
-        print("\nDeep research unavailable or returned no sources. Check your internet connection.\n")
-        return False
+    with _slow_notice(1.0):
+        context, results, _ = smart_web_search(
+            clean_topic, history=history, provider_manager=provider_manager, mode="research",
+            max_results=7, max_pages=5,
+        )
+        if not results:
+            print("\nDeep research unavailable or returned no sources. Check your internet connection.\n")
+            return False
 
-    today = datetime.now().strftime("%Y-%m-%d")
-    prompt = (
-        f"Today's date is {today}. Perform a thorough, well-structured research answer on the topic below "
-        f"using the multiple web sources provided. Include key facts, different angles/details, and a concise "
-        f"takeaway. Cite sources inline using [1], [2], etc. Use plain text/bullets (tables only if asked).\n\n"
-        f"Topic: {clean_topic}\n\n"
-        f"Sources:\n{context}"
-    )
-    response, winning_provider = provider_manager.generate(prompt, [])
+        today = datetime.now().strftime("%Y-%m-%d")
+        prompt = (
+            f"Today's date is {today}. Perform a thorough, well-structured research answer on the topic below "
+            f"using the multiple web sources provided. Include key facts, different angles/details, and a concise "
+            f"takeaway. Cite sources inline using [1], [2], etc. Use plain text/bullets (tables only if asked).\n\n"
+            f"Topic: {clean_topic}\n\n"
+            f"Sources:\n{context}"
+        )
+        response, winning_provider = provider_manager.generate(prompt, [])
     if not response:
         print(f"\n{provider_manager.get_failure_summary()}\n")
         return False
@@ -527,7 +550,8 @@ def handle_summarize_conversation(
         f"Capture the main topics, key answers/conclusions, and any open items.\n\n"
         f"{source_text}"
     )
-    response, winning_provider = provider_manager.generate(prompt, [])
+    with _slow_notice(1.0):
+        response, winning_provider = provider_manager.generate(prompt, [])
     if not response:
         print(f"\n{provider_manager.get_failure_summary()}\n")
         return False
@@ -862,53 +886,55 @@ def main():
                     print("\n[Chat history cleared]\n")
                     continue
 
-                # Fast direct live weather lookup (avoids vague search-link tables)
-                weather_loc = extract_weather_location(user_input)
-                if weather_loc:
-                    live_weather = fetch_live_weather(weather_loc)
-                    if live_weather:
-                        if db is not None and session_id is not None:
-                            db.add_message(session_id, "user", user_input)
-                            db.add_message(session_id, "bot", live_weather)
-                        history.append({"role": "user", "content": user_input})
-                        history.append({"role": "bot", "content": live_weather})
-                        print(f"\nBot:\n\n{live_weather}\n\nCurrent Provider: Open-Meteo (Live Weather)\n")
-                        continue
+                # Show waiting message only if preparing the answer takes > 1 second
+                with _slow_notice(1.0):
+                    # Fast direct live weather lookup (avoids vague search-link tables)
+                    weather_loc = extract_weather_location(user_input)
+                    if weather_loc:
+                        live_weather = fetch_live_weather(weather_loc)
+                        if live_weather:
+                            if db is not None and session_id is not None:
+                                db.add_message(session_id, "user", user_input)
+                                db.add_message(session_id, "bot", live_weather)
+                            history.append({"role": "user", "content": user_input})
+                            history.append({"role": "bot", "content": live_weather})
+                            print(f"\nBot:\n\n{live_weather}\n\nCurrent Provider: Open-Meteo (Live Weather)\n")
+                            continue
 
-                # Automatic ChatGPT-style web search / deep research with query rewriting & parallel fetch
-                web_intent = detect_web_intent(user_input)
-                sources_results: List[Dict[str, str]] = []
-                prompt_to_send = user_input
-                today = datetime.now().strftime("%Y-%m-%d")
-                if web_intent == "research":
-                    context, sources_results, _ = smart_web_search(
-                        user_input, history=history[-6:], provider_manager=provider_manager,
-                        mode="research", max_results=7, max_pages=5,
-                    )
-                    if sources_results:
-                        prompt_to_send = (
-                            f"Today's date is {today}. Answer the user's request thoroughly like ChatGPT using "
-                            f"these multiple web sources. Give a direct answer first, use plain paragraphs/bullets "
-                            f"(not tables unless asked), and cite sources inline using [1], [2], etc.\n\n"
-                            f"Request: {user_input}\n\n"
-                            f"Sources:\n{context}"
+                    # Automatic ChatGPT-style web search / deep research with query rewriting & parallel fetch
+                    web_intent = detect_web_intent(user_input)
+                    sources_results: List[Dict[str, str]] = []
+                    prompt_to_send = user_input
+                    today = datetime.now().strftime("%Y-%m-%d")
+                    if web_intent == "research":
+                        context, sources_results, _ = smart_web_search(
+                            user_input, history=history[-6:], provider_manager=provider_manager,
+                            mode="research", max_results=7, max_pages=5,
                         )
-                elif web_intent == "search":
-                    context, sources_results, _ = smart_web_search(
-                        user_input, history=history[-6:], provider_manager=provider_manager,
-                        mode="search", max_results=6, max_pages=4,
-                    )
-                    if sources_results:
-                        prompt_to_send = (
-                            f"Today's date is {today}. Give a direct, complete ChatGPT-style answer to the user's "
-                            f"question using the web results and relevant page content below. Synthesize the real "
-                            f"facts clearly in plain text — do NOT just list links or say the results only contain links, "
-                            f"and do NOT create a table unless explicitly asked. Cite sources inline using [1], [2], etc.\n\n"
-                            f"Question: {user_input}\n\n"
-                            f"Web Sources:\n{context}"
+                        if sources_results:
+                            prompt_to_send = (
+                                f"Today's date is {today}. Answer the user's request thoroughly like ChatGPT using "
+                                f"these multiple web sources. Give a direct answer first, use plain paragraphs/bullets "
+                                f"(not tables unless asked), and cite sources inline using [1], [2], etc.\n\n"
+                                f"Request: {user_input}\n\n"
+                                f"Sources:\n{context}"
+                            )
+                    elif web_intent == "search":
+                        context, sources_results, _ = smart_web_search(
+                            user_input, history=history[-6:], provider_manager=provider_manager,
+                            mode="search", max_results=6, max_pages=4,
                         )
+                        if sources_results:
+                            prompt_to_send = (
+                                f"Today's date is {today}. Give a direct, complete ChatGPT-style answer to the user's "
+                                f"question using the web results and relevant page content below. Synthesize the real "
+                                f"facts clearly in plain text — do NOT just list links or say the results only contain links, "
+                                f"and do NOT create a table unless explicitly asked. Cite sources inline using [1], [2], etc.\n\n"
+                                f"Question: {user_input}\n\n"
+                                f"Web Sources:\n{context}"
+                            )
 
-                response, winning_provider = provider_manager.generate(prompt_to_send, history[-20:])
+                    response, winning_provider = provider_manager.generate(prompt_to_send, history[-20:])
 
                 if response:
                     if db is not None and session_id is not None:
