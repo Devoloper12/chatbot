@@ -240,3 +240,61 @@ def format_sources_footer(results: List[Dict[str, str]]) -> str:
     for idx, item in enumerate(results, 1):
         lines.append(f"[{idx}] {item.get('title', 'Source')} - {item.get('url', '')}")
     return "\n".join(lines)
+
+
+_RESEARCH_PATTERNS = [
+    re.compile(r"\b(deep\s+research|deep\s+dive|in[- ]depth|comprehensive\s+(?:guide|report|analysis|overview))\b", re.IGNORECASE),
+    re.compile(r"\b(research\s+(?:about|on|into)|multiple\s+sources|with\s+sources|cite\s+sources|citations)\b", re.IGNORECASE),
+    re.compile(r"\b(latest\s+trends|state\s+of\s+.+\s+20\d{2}|market\s+analysis|literature\s+review)\b", re.IGNORECASE),
+]
+
+_SEARCH_PATTERNS = [
+    re.compile(r"\b(latest|recent|recently|current|currently|today|tonight|yesterday|this\s+week|this\s+month|right\s+now|live)\b", re.IGNORECASE),
+    re.compile(r"\b(news|headlines|weather|forecast|stock\s+price|share\s+price|exchange\s+rate|price\s+of|score|scores|standings)\b", re.IGNORECASE),
+    re.compile(r"\b(who\s+won|who\s+is\s+the\s+current|release\s+date|when\s+(?:does|did|is)\s+.+\s+(?:release|launch|come\s+out))\b", re.IGNORECASE),
+    re.compile(r"\b(search\s+(?:the\s+)?(?:web|internet|online)|look\s+up|find\s+online|up[- ]to[- ]date)\b", re.IGNORECASE),
+    re.compile(r"\b202[5-9]\b"),
+]
+
+_NON_WEB_PREFIXES = (
+    "write a ",
+    "write code",
+    "code for",
+    "program for",
+    "algorithm for",
+    "pseudocode for",
+    "debug ",
+    "fix this code",
+    "solve ",
+    "calculate ",
+    "what is your name",
+    "who are you",
+    "hi",
+    "hello",
+    "hey",
+)
+
+
+def detect_web_intent(user_message: str) -> str:
+    """
+    Classifies whether a normal chat prompt needs automatic web lookup.
+    Returns 'research', 'search', or 'none'.
+    """
+    text = user_message.strip()
+    if len(text) < 6:
+        return "none"
+
+    lower = text.lower()
+    # Explicit research requests always win
+    if any(p.search(text) for p in _RESEARCH_PATTERNS):
+        return "research"
+
+    # Skip unnecessary web calls for greetings, identity, pure math/code requests
+    if any(lower.startswith(prefix) for prefix in _NON_WEB_PREFIXES):
+        if not any(kw in lower for kw in ("search the web", "look up", "latest version", "latest release")):
+            return "none"
+
+    if any(p.search(text) for p in _SEARCH_PATTERNS):
+        return "search"
+
+    return "none"

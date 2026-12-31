@@ -36,6 +36,7 @@ from watcher import (
 from web_tools import (
     build_search_context,
     deep_research,
+    detect_web_intent,
     format_sources_footer,
     web_search,
 )
@@ -47,8 +48,6 @@ def print_help(persist: bool = False):
     print(f"""
 Commands ({mode_note}):
   /key            - View or update your AI API key
-  /search <query> - Search the web for current information (alias: /web)
-  /research <top> - Deep multi-source research with cited sources
   /summarize      - Summarize the current conversation (alias: /summary)
   /file <path>    - Read question from text file and write solution to it
   /watch <path>   - Watched terminal mode (writes error fixes only to <path>)
@@ -61,6 +60,8 @@ Commands ({mode_note}):
   /help           - Show this help message
   /exit           - Enter watched terminal mode (or press Enter to exit)
   /quit           - Exit the chatbot completely
+
+Note: Web search and deep research trigger automatically when your question needs them.
 """)
 
 
@@ -850,7 +851,31 @@ def main():
                     print("\n[Chat history cleared]\n")
                     continue
 
-                response, winning_provider = provider_manager.generate(user_input, history[-20:])
+                # Automatic intent detection: web search or deep research when needed
+                web_intent = detect_web_intent(user_input)
+                sources_results: List[Dict[str, str]] = []
+                prompt_to_send = user_input
+                if web_intent == "research":
+                    context, sources_results = deep_research(user_input, max_results=5, max_pages=3)
+                    if sources_results:
+                        prompt_to_send = (
+                            f"Answer the user's request thoroughly using these multiple web sources. "
+                            f"Cite relevant sources inline using [1], [2], etc.\n\n"
+                            f"Request: {user_input}\n\n"
+                            f"Sources:\n{context}"
+                        )
+                elif web_intent == "search":
+                    sources_results = web_search(user_input, max_results=5)
+                    if sources_results:
+                        context = build_search_context(sources_results)
+                        prompt_to_send = (
+                            f"Answer the user's question using these current web search results. "
+                            f"Cite relevant sources inline using [1], [2], etc.\n\n"
+                            f"Question: {user_input}\n\n"
+                            f"Web Results:\n{context}"
+                        )
+
+                response, winning_provider = provider_manager.generate(prompt_to_send, history[-20:])
 
                 if response:
                     if db is not None and session_id is not None:
@@ -860,7 +885,11 @@ def main():
                     history.append({"role": "bot", "content": response})
 
                     formatted = format_response(response)
-                    print(f"\nBot:\n\n{formatted}\n\nCurrent Provider: {winning_provider}\n")
+                    sources_footer = format_sources_footer(sources_results)
+                    if sources_footer:
+                        print(f"\nBot:\n\n{formatted}\n\n{sources_footer}\n\nCurrent Provider: {winning_provider}\n")
+                    else:
+                        print(f"\nBot:\n\n{formatted}\n\nCurrent Provider: {winning_provider}\n")
                 else:
                     print(f"\n{provider_manager.get_failure_summary()}\n")
 
