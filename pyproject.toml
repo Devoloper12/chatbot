@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gemini-terminal-chatbot"
-version = "3.9.5"
+version = "4.0.0"
 description = "Multi-provider terminal AI chatbot with automatic fallback (Groq -> OpenRouter -> Ollama)"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -19,4 +19,4 @@ dependencies = [
 chatbot = "chatbot:main"
 
 [tool.setuptools]
-py-modules = ["chatbot", "config", "database", "providers", "text_formatter", "watcher"]
+py-modules = ["chatbot", "config", "database", "providers", "text_formatter", "watcher", "web_tools"]

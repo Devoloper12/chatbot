@@ -33,6 +33,12 @@ from watcher import (
     run_posix_pty_watch,
     run_windows_conpty_watch,
 )
+from web_tools import (
+    build_search_context,
+    deep_research,
+    format_sources_footer,
+    web_search,
+)
 
 
 def print_help(persist: bool = False):
@@ -41,6 +47,9 @@ def print_help(persist: bool = False):
     print(f"""
 Commands ({mode_note}):
   /key            - View or update your AI API key
+  /search <query> - Search the web for current information (alias: /web)
+  /research <top> - Deep multi-source research with cited sources
+  /summarize      - Summarize the current conversation (alias: /summary)
   /file <path>    - Read question from text file and write solution to it
   /watch <path>   - Watched terminal mode (writes error fixes only to <path>)
   /provider       - Display current active provider
@@ -392,6 +401,130 @@ def run_shell_command_mode(prompt: str, provider_manager: MultiProviderManager) 
         print("Please enter e, d, or a.")
 
 
+def handle_web_search(
+    query: str,
+    provider_manager: MultiProviderManager,
+    history: List[Dict[str, str]],
+    db: Optional[ChatDatabase] = None,
+    session_id: Optional[int] = None,
+) -> bool:
+    """Searches the web and answers using live search results with citations."""
+    clean_query = query.strip()
+    if not clean_query:
+        print("\nUsage: /search <query>\n")
+        return False
+
+    results = web_search(clean_query, max_results=5)
+    if not results:
+        print("\nWeb search unavailable or returned no results. Check your internet connection.\n")
+        return False
+
+    context = build_search_context(results)
+    prompt = (
+        f"Answer the user's question using these current web search results. "
+        f"Cite relevant sources inline using [1], [2], etc.\n\n"
+        f"Question: {clean_query}\n\n"
+        f"Web Results:\n{context}"
+    )
+    response, winning_provider = provider_manager.generate(prompt, [])
+    if not response:
+        print(f"\n{provider_manager.get_failure_summary()}\n")
+        return False
+
+    formatted = format_response(response)
+    footer = format_sources_footer(results)
+    if db is not None and session_id is not None:
+        db.add_message(session_id, "user", f"/search {clean_query}")
+        db.add_message(session_id, "bot", response)
+    history.append({"role": "user", "content": f"/search {clean_query}"})
+    history.append({"role": "bot", "content": response})
+
+    print(f"\nBot:\n\n{formatted}\n\n{footer}\n\nCurrent Provider: {winning_provider}\n")
+    return True
+
+
+def handle_deep_research(
+    topic: str,
+    provider_manager: MultiProviderManager,
+    history: List[Dict[str, str]],
+    db: Optional[ChatDatabase] = None,
+    session_id: Optional[int] = None,
+) -> bool:
+    """Researches a topic across multiple web pages and returns a cited synthesis."""
+    clean_topic = topic.strip()
+    if not clean_topic:
+        print("\nUsage: /research <topic>\n")
+        return False
+
+    context, results = deep_research(clean_topic, max_results=5, max_pages=3)
+    if not results:
+        print("\nDeep research unavailable or returned no sources. Check your internet connection.\n")
+        return False
+
+    prompt = (
+        f"Perform a thorough, well-structured research summary on the topic below using the "
+        f"multiple web sources provided. Include key facts, different angles/details, and a concise "
+        f"takeaway. Cite sources inline using [1], [2], etc. Use tables only if a side-by-side "
+        f"comparison genuinely helps.\n\n"
+        f"Topic: {clean_topic}\n\n"
+        f"Sources:\n{context}"
+    )
+    response, winning_provider = provider_manager.generate(prompt, [])
+    if not response:
+        print(f"\n{provider_manager.get_failure_summary()}\n")
+        return False
+
+    formatted = format_response(response)
+    footer = format_sources_footer(results)
+    if db is not None and session_id is not None:
+        db.add_message(session_id, "user", f"/research {clean_topic}")
+        db.add_message(session_id, "bot", response)
+    history.append({"role": "user", "content": f"/research {clean_topic}"})
+    history.append({"role": "bot", "content": response})
+
+    print(f"\nBot:\n\n{formatted}\n\n{footer}\n\nCurrent Provider: {winning_provider}\n")
+    return True
+
+
+def handle_summarize_conversation(
+    provider_manager: MultiProviderManager,
+    history: List[Dict[str, str]],
+    extra_text: str = "",
+) -> bool:
+    """Summarizes the current conversation (or pasted text passed after /summarize)."""
+    if extra_text.strip():
+        source_text = extra_text.strip()
+        label = "text"
+    else:
+        if not history:
+            print("\nNo conversation history to summarize yet.\n")
+            return False
+        lines = []
+        for msg in history:
+            role = "You" if msg.get("role") == "user" else "Bot"
+            lines.append(f"{role}: {msg.get('content', '').strip()}")
+        joined = "\n\n".join(lines)
+        # Keep within safe token budget while retaining the most recent context
+        if len(joined) > 12000:
+            joined = "...[earlier messages trimmed]...\n\n" + joined[-12000:]
+        source_text = joined
+        label = "conversation"
+
+    prompt = (
+        f"Summarize the following {label} clearly using short bullet points. "
+        f"Capture the main topics, key answers/conclusions, and any open items.\n\n"
+        f"{source_text}"
+    )
+    response, winning_provider = provider_manager.generate(prompt, [])
+    if not response:
+        print(f"\n{provider_manager.get_failure_summary()}\n")
+        return False
+
+    formatted = format_response(response)
+    print(f"\nBot:\n\n{formatted}\n\nCurrent Provider: {winning_provider}\n")
+    return True
+
+
 def _cleanup_ephemeral_state(
     history: List[Dict[str, str]],
     session_env_keys: Set[str],
@@ -620,6 +753,27 @@ def main():
                 if cmd == "/ollama":
                     _, msg = provider_manager.set_provider("ollama")
                     print(f"\n{msg}\n")
+                    continue
+
+                if cmd in ("/search", "/web") or cmd.startswith(("/search ", "/web ")):
+                    query = user_input.split(maxsplit=1)[1].strip() if " " in user_input else ""
+                    if not query:
+                        query = input("Enter web search query (or press Enter to cancel): ").strip()
+                    if query:
+                        handle_web_search(query, provider_manager, history, db=db, session_id=session_id)
+                    continue
+
+                if cmd == "/research" or cmd.startswith("/research "):
+                    topic = user_input.split(maxsplit=1)[1].strip() if " " in user_input else ""
+                    if not topic:
+                        topic = input("Enter research topic (or press Enter to cancel): ").strip()
+                    if topic:
+                        handle_deep_research(topic, provider_manager, history, db=db, session_id=session_id)
+                    continue
+
+                if cmd in ("/summarize", "/summary") or cmd.startswith(("/summarize ", "/summary ")):
+                    extra = user_input.split(maxsplit=1)[1].strip() if " " in user_input else ""
+                    handle_summarize_conversation(provider_manager, history, extra_text=extra)
                     continue
 
                 if cmd == "/file" or cmd.startswith("/file "):

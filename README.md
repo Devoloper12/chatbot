@@ -44,6 +44,9 @@ Current Provider: Groq
 | Command | Description |
 |---|---|
 | `/key` | View, set, or update your API key directly in terminal |
+| `/search <query>` | Search the web for current information with citations (alias: `/web`) |
+| `/research <topic>` | Multi-source deep research with cited sources |
+| `/summarize` | Summarize the current conversation (alias: `/summary`) |
 | `/file <path>` | Read question(s) from a text file and write the solution into it |
 | `/watch <path>` | Switch to watched terminal mode; writes AI error fixes silently to `<path>` |
 | `/provider` | Display the current active provider and model |
