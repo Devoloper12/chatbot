@@ -163,6 +163,18 @@ def _build_prompt_reader():
     return input
 
 
+def print_startup_header(provider_manager: MultiProviderManager, persist: bool = False) -> None:
+    """Prints a clean, minimal Ollama-style startup header for interactive mode."""
+    active = provider_manager.get_current_provider()
+    model_name = getattr(active, "model", "")
+    provider_line = f"{active.display_name} ({model_name})" if model_name else active.display_name
+    memory_line = "Persistent (--save)" if persist else "Auto-Clear (RAM only, clears on exit)"
+    print(f"\n{APP_NAME} v{APP_VERSION}")
+    print(f"Provider : {provider_line}")
+    print(f"Memory   : {memory_line}")
+    print("Type '/' for commands | Up/Down for history | /bye to exit\n")
+
+
 def print_help(persist: bool = False):
     """Prints list of supported commands."""
     mode_note = "Persistent (--save)" if persist else "Auto-Clear (clears on exit)"
@@ -829,6 +841,8 @@ def main():
             action = watch_terminal(cli_watch_path, provider_manager)
             if action == "quit":
                 return
+
+        print_startup_header(provider_manager, persist=persist)
 
         while True:
             try:
