@@ -65,26 +65,67 @@ from web_tools import (
 )
 
 
+SLASH_COMMANDS = (
+    "/help", "/?", "/bye", "/exit", "/quit",
+    "/provider", "/showproviders", "/model", "/models",
+    "/groq", "/openrouter", "/ollama",
+    "/key", "/setkey",
+    "/new", "/sessions", "/switch", "/clear",
+    "/summarize", "/summary", "/file", "/watch",
+)
+
+
+def _enable_readline_navigation() -> None:
+    """Enables Ollama-style arrow-key history and slash-command Tab completion in RAM."""
+    try:
+        import readline
+    except ImportError:
+        return
+
+    try:
+        def _completer(text: str, state: int):
+            if text.startswith("/"):
+                matches = [c for c in SLASH_COMMANDS if c.startswith(text.lower())]
+                return matches[state] if state < len(matches) else None
+            return None
+
+        readline.set_completer(_completer)
+        readline.set_completer_delims(" \t\n")
+        # Support both GNU readline and macOS libedit
+        doc = readline.__doc__ or ""
+        if "libedit" in doc:
+            readline.parse_and_bind("bind ^I rl_complete")
+        else:
+            readline.parse_and_bind("tab: complete")
+    except Exception:
+        pass
+
+
 def print_help(persist: bool = False):
     """Prints list of supported commands."""
     mode_note = "Persistent (--save)" if persist else "Auto-Clear (clears on exit)"
     print(f"""
 Commands ({mode_note}):
-  /key            - View or update your AI API key
+  /new [title]    - Start a new conversation
+  /sessions       - List conversations
+  /switch <id>    - Switch to another conversation by ID
   /summarize      - Summarize the current conversation (alias: /summary)
-  /file <path>    - Read question from text file and write solution to it
-  /watch <path>   - Watched terminal mode (writes error fixes only to <path>)
+  /model [name]   - View or switch the active model (alias: /models)
   /provider       - Display current active provider
   /showproviders  - Show all providers, status, and priority
   /groq           - Switch to Groq (Primary)
   /openrouter     - Switch to OpenRouter (Secondary)
   /ollama         - Switch to Ollama (Fallback)
+  /key            - View or update your AI API key
+  /file <path>    - Read question from text file and write solution to it
+  /watch <path>   - Watched terminal mode (writes error fixes only to <path>)
   /clear          - Clear current conversation history
-  /help           - Show this help message
+  /help           - Show this help message (alias: /?)
   /exit           - Enter watched terminal mode (or press Enter to exit)
-  /quit           - Exit the chatbot completely
+  /bye, /quit     - Exit the chatbot completely
 
-Note: Web search and deep research trigger automatically when your question needs them.
+Tips: Use Up/Down arrows for prompt history and Tab to autocomplete /commands.
+      Web search and deep research trigger automatically when needed.
 """)
 
 
@@ -687,6 +728,14 @@ def main():
         raw_history = db.get_session_messages(session_id)
         history = [{"role": m["role"], "content": m["content"]} for m in raw_history]
 
+    _enable_readline_navigation()
+    # In-memory multi-session store (used when --save is not enabled)
+    mem_sessions: Dict[int, Dict[str, object]] = {
+        1: {"title": "General Chat", "messages": history}
+    }
+    mem_next_id = 2
+    mem_active_id = 1
+
     try:
         if code_mode or shell_mode:
             prompt_text = " ".join(prompt_parts).strip()
@@ -728,7 +777,7 @@ def main():
 
                 cmd = user_input.lower()
 
-                if cmd in ("/quit", "quit", ":q"):
+                if cmd in ("/quit", "/bye", "quit", "bye", ":q"):
                     break
 
                 if cmd in ("/exit", "exit"):
@@ -759,8 +808,88 @@ def main():
                         break
                     continue
 
-                if cmd == "/help":
+                if cmd in ("/help", "/?"):
                     print_help(persist=persist)
+                    continue
+
+                if cmd == "/new" or cmd.startswith("/new "):
+                    title = user_input[4:].strip() or None
+                    if db is not None:
+                        session_id, new_title = db.create_session(title=title)
+                        history = []
+                        print(f"\nStarted new conversation [{session_id}]: {new_title}\n")
+                    else:
+                        new_title = title or f"Chat {mem_next_id}"
+                        history = []
+                        mem_sessions[mem_next_id] = {"title": new_title, "messages": history}
+                        mem_active_id = mem_next_id
+                        mem_next_id += 1
+                        print(f"\nStarted new conversation [{mem_active_id}]: {new_title}\n")
+                    continue
+
+                if cmd == "/sessions":
+                    if db is not None:
+                        rows = db.list_sessions()
+                        print("\nConversations (Persistent --save):")
+                        for r in rows:
+                            mark = "*" if r["id"] == session_id else " "
+                            print(f" {mark} [{r['id']}] {r['title']} ({r['message_count']} msgs)")
+                        print()
+                    else:
+                        print("\nConversations (Session RAM - clears on exit):")
+                        for sid, sdata in mem_sessions.items():
+                            mark = "*" if sid == mem_active_id else " "
+                            msgs = sdata["messages"]
+                            count = len(msgs) if isinstance(msgs, list) else 0
+                            print(f" {mark} [{sid}] {sdata['title']} ({count} msgs)")
+                        print()
+                    continue
+
+                if cmd.startswith("/switch "):
+                    raw_id = user_input.split(maxsplit=1)[1].strip()
+                    if not raw_id.isdigit():
+                        print("\nUsage: /switch <id>  (see IDs with /sessions)\n")
+                        continue
+                    target_id = int(raw_id)
+                    if db is not None:
+                        if not db.session_exists(target_id):
+                            print(f"\nConversation [{target_id}] not found.\n")
+                            continue
+                        session_id = target_id
+                        raw_history = db.get_session_messages(session_id)
+                        history = [{"role": m["role"], "content": m["content"]} for m in raw_history]
+                        print(f"\nSwitched to [{session_id}]: {db.get_session_title(session_id)}\n")
+                    else:
+                        if target_id not in mem_sessions:
+                            print(f"\nConversation [{target_id}] not found.\n")
+                            continue
+                        mem_active_id = target_id
+                        sdata = mem_sessions[target_id]
+                        history = sdata["messages"]  # type: ignore[assignment]
+                        print(f"\nSwitched to [{target_id}]: {sdata['title']}\n")
+                    continue
+
+                if cmd in ("/model", "/models") or cmd.startswith(("/model ", "/models ")):
+                    active = provider_manager.get_current_provider()
+                    new_model = user_input.split(maxsplit=1)[1].strip() if " " in user_input else ""
+                    env_map = {
+                        "groq": "GROQ_MODEL",
+                        "openrouter": "OPENROUTER_MODEL",
+                        "ollama": "OLLAMA_MODEL",
+                    }
+                    if not new_model:
+                        current_model = getattr(active, "model", "unknown")
+                        print(f"\nCurrent Provider: {active.display_name}")
+                        print(f"Current Model: {current_model}")
+                        print("Change with: /model <model_name>\n")
+                    else:
+                        env_key = env_map.get(active.name)
+                        if env_key:
+                            save_api_key_to_env(env_key, new_model, persist=persist)
+                            if not persist:
+                                session_env_keys.add(env_key)
+                            active.refresh_config()
+                        print(f"\nSwitched {active.display_name} model to: {new_model}\n")
                     continue
 
                 if cmd == "/provider":
