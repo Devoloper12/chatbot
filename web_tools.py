@@ -7,6 +7,8 @@ current web results and readable page excerpts for `/search` and `/research`.
 =============================================================================
 """
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from html import unescape
 from html.parser import HTMLParser
 import re
@@ -93,9 +95,10 @@ class _DDGResultParser(HTMLParser):
 
 
 class _ReadableTextParser(HTMLParser):
-    """Extracts visible text from HTML pages while skipping scripts/styles."""
+    """Extracts visible paragraphs from HTML pages while skipping scripts/styles/menus."""
 
-    _SKIP_TAGS = {"script", "style", "noscript", "svg", "head", "nav", "footer"}
+    _SKIP_TAGS = {"script", "style", "noscript", "svg", "head", "nav", "footer", "header", "aside", "form"}
+    _BLOCK_TAGS = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "br", "tr", "article", "section", "blockquote"}
 
     def __init__(self):
         super().__init__()
@@ -105,19 +108,25 @@ class _ReadableTextParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
         if tag in self._SKIP_TAGS:
             self._skip_depth += 1
+        elif self._skip_depth == 0 and tag in self._BLOCK_TAGS:
+            self._parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in self._SKIP_TAGS and self._skip_depth > 0:
             self._skip_depth -= 1
+        elif self._skip_depth == 0 and tag in self._BLOCK_TAGS:
+            self._parts.append("\n")
 
     def handle_data(self, data: str) -> None:
         if self._skip_depth == 0:
             stripped = data.strip()
             if stripped:
-                self._parts.append(stripped)
+                self._parts.append(stripped + " ")
 
     def get_text(self) -> str:
-        return re.sub(r"\s+", " ", unescape(" ".join(self._parts))).strip()
+        raw = unescape("".join(self._parts))
+        lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in raw.splitlines()]
+        return "\n".join(ln for ln in lines if ln)
 
 
 def web_search(query: str, max_results: int = 5, timeout: float = 10.0) -> List[Dict[str, str]]:
@@ -156,10 +165,73 @@ def web_search(query: str, max_results: int = 5, timeout: float = 10.0) -> List[
     return parser.results
 
 
-def fetch_page_text(url: str, max_chars: int = 2000, timeout: float = 8.0) -> str:
-    """Fetches readable plain text excerpt from a web page."""
+_STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "what", "when", "where",
+    "which", "who", "how", "why", "are", "was", "were", "have", "has", "had",
+    "about", "into", "your", "their", "there", "been", "will", "would", "could",
+    "should", "can", "did", "does", "done", "just", "than", "then", "also",
+    "tell", "give", "find", "show", "need", "want", "please", "today", "current",
+}
+
+_NOISE_PATTERNS = re.compile(
+    r"(accept (?:all )?cookies|cookie policy|privacy policy|terms of service|"
+    r"subscribe to our newsletter|sign in to continue|enable javascript|"
+    r"all rights reserved|advertise with us)",
+    re.IGNORECASE,
+)
+
+_SKIP_DOMAINS = ("facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "pinterest.com")
+
+
+def _extract_keywords(text: str) -> List[str]:
+    words = re.findall(r"[a-zA-Z0-9]+", text.lower())
+    return [w for w in words if len(w) >= 3 and w not in _STOPWORDS]
+
+
+def _extract_relevant_excerpt(text: str, query: str = "", max_chars: int = 2000) -> str:
+    """Scores paragraphs by keyword overlap and returns the most relevant clean excerpt."""
+    if not text:
+        return ""
+    paragraphs = [p.strip() for p in text.splitlines() if len(p.strip()) >= 35]
+    # Filter out cookie walls / legal boilerplate
+    paragraphs = [p for p in paragraphs if not _NOISE_PATTERNS.search(p)]
+    if not paragraphs:
+        return re.sub(r"\s+", " ", text).strip()[:max_chars]
+
+    keywords = set(_extract_keywords(query))
+    if not keywords:
+        selected = paragraphs
+    else:
+        scored = []
+        for idx, para in enumerate(paragraphs):
+            p_lower = para.lower()
+            hits = sum(1 for kw in keywords if kw in p_lower)
+            if hits == 0:
+                continue
+            # Slight bonus for earlier article paragraphs and informative length
+            score = hits * 3 + (1 if idx < 5 else 0) + (0.5 if 80 <= len(para) <= 500 else 0)
+            scored.append((score, idx, para))
+        scored.sort(key=lambda t: (-t[0], t[1]))
+        top_indices = sorted(idx for score, idx, _ in scored[:8])
+        if not top_indices:
+            selected = paragraphs[:6]
+        else:
+            selected = [paragraphs[i] for i in top_indices]
+
+    joined = "\n".join(selected)
+    if len(joined) > max_chars:
+        joined = joined[:max_chars].rsplit(" ", 1)[0] + "..."
+    return joined.strip()
+
+
+def fetch_page_text(url: str, max_chars: int = 2000, timeout: float = 7.0, query: str = "") -> str:
+    """Fetches readable plain text excerpt from a web page, ranked by query relevance."""
     if not url or not url.startswith(("http://", "https://")):
         return ""
+    host = urlparse(url).netloc.lower()
+    if any(dom in host for dom in _SKIP_DOMAINS):
+        return ""
+
     headers = {"User-Agent": _USER_AGENT}
     try:
         res = requests.get(url, headers=headers, timeout=timeout, verify=CA_BUNDLE)
@@ -186,8 +258,92 @@ def fetch_page_text(url: str, max_chars: int = 2000, timeout: float = 8.0) -> st
     except Exception:
         return ""
 
-    text = parser.get_text()
-    return text[:max_chars]
+    return _extract_relevant_excerpt(parser.get_text(), query=query, max_chars=max_chars)
+
+
+def search_wikipedia(query: str, max_results: int = 2, timeout: float = 5.0) -> List[Dict[str, str]]:
+    """Queries Wikipedia's public search API as a reliable factual source."""
+    clean_query = query.strip()
+    if not clean_query:
+        return []
+    try:
+        res = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "list": "search",
+                "srsearch": clean_query,
+                "srlimit": max_results,
+                "format": "json",
+            },
+            headers={"User-Agent": _USER_AGENT},
+            timeout=timeout,
+            verify=CA_BUNDLE,
+        )
+        if res.status_code != 200:
+            return []
+        hits = res.json().get("query", {}).get("search", []) or []
+        results: List[Dict[str, str]] = []
+        for h in hits:
+            title = (h.get("title") or "").strip()
+            snippet = re.sub(r"<[^>]+>", "", unescape(h.get("snippet") or "")).strip()
+            if title:
+                url = f"https://en.wikipedia.org/wiki/{title.replace(' ', '_')}"
+                results.append({"title": f"{title} - Wikipedia", "url": url, "snippet": snippet})
+        return results
+    except Exception:
+        return []
+
+
+def rewrite_search_queries(
+    user_message: str,
+    history: Optional[List[Dict[str, str]]] = None,
+    provider_manager=None,
+    max_queries: int = 2,
+) -> List[str]:
+    """
+    Uses the active LLM silently to convert conversational/follow-up prompts
+    into crisp, date-aware search engine queries (like ChatGPT search).
+    """
+    clean_msg = user_message.strip()
+    if not provider_manager or not clean_msg:
+        return [clean_msg] if clean_msg else []
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    recent_ctx = ""
+    if history:
+        ctx_lines = []
+        for m in history[-4:]:
+            role = "User" if m.get("role") == "user" else "Assistant"
+            ctx_lines.append(f"{role}: {m.get('content', '')[:200]}")
+        recent_ctx = "Recent conversation:\n" + "\n".join(ctx_lines) + "\n\n"
+
+    rewrite_prompt = (
+        f"Today's date is {today}.\n"
+        f"{recent_ctx}"
+        f"Convert the user's latest message into 1 to {max_queries} short, effective web search queries "
+        f"(resolve pronouns like 'it'/'that', include exact year/date when asked for latest/today/yesterday). "
+        f"Return ONLY the search queries, one per line, with no numbering or quotes.\n\n"
+        f"User message: {clean_msg}"
+    )
+
+    try:
+        out, _ = provider_manager.generate(
+            rewrite_prompt,
+            [],
+            silent=True,
+            system_prompt="You generate concise web search queries only. Output one query per line.",
+        )
+        if not out:
+            return [clean_msg]
+        queries = []
+        for line in out.splitlines():
+            q = re.sub(r"^[\-\*\d\.\)\s\"']+", "", line).strip().strip("\"'")
+            if q and len(q) >= 3 and q not in queries:
+                queries.append(q)
+        return queries[:max_queries] if queries else [clean_msg]
+    except Exception:
+        return [clean_msg]
 
 
 def build_search_context(results: List[Dict[str, str]], excerpts: Optional[Dict[str, str]] = None) -> str:
@@ -204,32 +360,107 @@ def build_search_context(results: List[Dict[str, str]], excerpts: Optional[Dict[
         if snippet:
             lines.append(f"Snippet: {snippet}")
         if excerpt:
-            lines.append(f"Excerpt: {excerpt}")
+            lines.append(f"Relevant Content:\n{excerpt}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
 
+def smart_web_search(
+    user_message: str,
+    history: Optional[List[Dict[str, str]]] = None,
+    provider_manager=None,
+    mode: str = "search",
+    max_results: int = 6,
+    max_pages: int = 4,
+) -> Tuple[str, List[Dict[str, str]], List[str]]:
+    """
+    ChatGPT-style web search pipeline (zero extra dependencies):
+    1. Rewrites conversational questions into crisp date-aware search queries.
+    2. Searches multiple queries in parallel (+ Wikipedia fallback for sparse hits).
+    3. Fetches top unique pages concurrently and ranks paragraphs by relevance.
+    """
+    is_research = mode == "research"
+    q_count = 3 if is_research else 2
+    p_count = max_pages if not is_research else max(max_pages, 5)
+    r_count = max_results if not is_research else max(max_results, 7)
+
+    queries = rewrite_search_queries(
+        user_message, history=history, provider_manager=provider_manager, max_queries=q_count
+    )
+    if not queries:
+        queries = [user_message.strip()]
+
+    # Step 1: Run web searches in parallel
+    merged: List[Dict[str, str]] = []
+    seen_urls = set()
+
+    with ThreadPoolExecutor(max_workers=min(4, len(queries) + 1)) as pool:
+        future_map = {pool.submit(web_search, q, 5): q for q in queries}
+        wiki_future = pool.submit(search_wikipedia, queries[0], 2)
+
+        for fut in as_completed(future_map):
+            try:
+                for item in fut.result() or []:
+                    u = item.get("url", "").strip()
+                    if u and u not in seen_urls:
+                        seen_urls.add(u)
+                        merged.append(item)
+            except Exception:
+                pass
+
+        # Add Wikipedia results if search hits are sparse or in research mode
+        if len(merged) < 3 or is_research:
+            try:
+                for item in wiki_future.result() or []:
+                    u = item.get("url", "").strip()
+                    if u and u not in seen_urls:
+                        seen_urls.add(u)
+                        merged.append(item)
+            except Exception:
+                pass
+
+    results = merged[:r_count]
+    if not results:
+        return "", [], queries
+
+    # Step 2: Fetch & score top pages in parallel
+    excerpts: Dict[str, str] = {}
+    targets = [it for it in results if it.get("url")][:p_count]
+    per_page_chars = 1800 if is_research else 1400
+
+    with ThreadPoolExecutor(max_workers=min(5, max(1, len(targets)))) as pool:
+        fut_to_url = {
+            pool.submit(fetch_page_text, it["url"], per_page_chars, 7.0, user_message): it["url"]
+            for it in targets
+        }
+        for fut in as_completed(fut_to_url):
+            url = fut_to_url[fut]
+            try:
+                excerpt = fut.result()
+                if excerpt and len(excerpt) >= 80:
+                    excerpts[url] = excerpt
+            except Exception:
+                pass
+
+    # Prioritize results that yielded real readable content
+    results.sort(key=lambda it: 0 if it.get("url") in excerpts else 1)
+    return build_search_context(results, excerpts), results, queries
+
+
 def deep_research(
     topic: str,
-    max_results: int = 5,
-    max_pages: int = 3,
+    max_results: int = 6,
+    max_pages: int = 4,
 ) -> Tuple[str, List[Dict[str, str]]]:
     """
-    Performs multi-source research: searches for `topic`, fetches readable text
-    from the top `max_pages` sources, and returns `(context_text, results)`.
+    Backward-compatible multi-source research helper using parallel fetching
+    and relevance-ranked excerpt extraction.
     """
-    results = web_search(topic, max_results=max_results)
-    if not results:
-        return "", []
-
-    excerpts: Dict[str, str] = {}
-    for item in results[:max_pages]:
-        url = item.get("url", "")
-        text = fetch_page_text(url, max_chars=1800)
-        if text:
-            excerpts[url] = text
-
-    return build_search_context(results, excerpts), results
+    context, results, _ = smart_web_search(
+        topic, history=None, provider_manager=None, mode="research",
+        max_results=max_results, max_pages=max_pages,
+    )
+    return context, results
 
 
 def format_sources_footer(results: List[Dict[str, str]]) -> str:

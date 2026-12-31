@@ -40,6 +40,7 @@ from web_tools import (
     extract_weather_location,
     fetch_live_weather,
     format_sources_footer,
+    smart_web_search,
     web_search,
 )
 
@@ -417,17 +418,22 @@ def handle_web_search(
         print("\nUsage: /search <query>\n")
         return False
 
-    context, results = deep_research(clean_query, max_results=5, max_pages=2)
+    context, results, _ = smart_web_search(
+        clean_query, history=history, provider_manager=provider_manager, mode="search",
+        max_results=6, max_pages=4,
+    )
     if not results:
         print("\nWeb search unavailable or returned no results. Check your internet connection.\n")
         return False
 
+    today = datetime.now().strftime("%Y-%m-%d")
     prompt = (
-        f"Give a direct, complete plain-text answer to the user's question using these web results "
-        f"and page excerpts. Do NOT just list website links or create a table unless asked. "
+        f"Today's date is {today}. Give a direct, complete ChatGPT-style answer to the user's question "
+        f"using the web results and relevant page content below. Synthesize the real facts clearly in "
+        f"plain text — do NOT just list links or create a table unless explicitly asked. "
         f"Cite relevant sources inline using [1], [2], etc.\n\n"
         f"Question: {clean_query}\n\n"
-        f"Web Results:\n{context}"
+        f"Web Sources:\n{context}"
     )
     response, winning_provider = provider_manager.generate(prompt, [])
     if not response:
@@ -459,16 +465,19 @@ def handle_deep_research(
         print("\nUsage: /research <topic>\n")
         return False
 
-    context, results = deep_research(clean_topic, max_results=5, max_pages=3)
+    context, results, _ = smart_web_search(
+        clean_topic, history=history, provider_manager=provider_manager, mode="research",
+        max_results=7, max_pages=5,
+    )
     if not results:
         print("\nDeep research unavailable or returned no sources. Check your internet connection.\n")
         return False
 
+    today = datetime.now().strftime("%Y-%m-%d")
     prompt = (
-        f"Perform a thorough, well-structured research summary on the topic below using the "
-        f"multiple web sources provided. Include key facts, different angles/details, and a concise "
-        f"takeaway. Cite sources inline using [1], [2], etc. Use tables only if a side-by-side "
-        f"comparison genuinely helps.\n\n"
+        f"Today's date is {today}. Perform a thorough, well-structured research answer on the topic below "
+        f"using the multiple web sources provided. Include key facts, different angles/details, and a concise "
+        f"takeaway. Cite sources inline using [1], [2], etc. Use plain text/bullets (tables only if asked).\n\n"
         f"Topic: {clean_topic}\n\n"
         f"Sources:\n{context}"
     )
@@ -866,31 +875,37 @@ def main():
                         print(f"\nBot:\n\n{live_weather}\n\nCurrent Provider: Open-Meteo (Live Weather)\n")
                         continue
 
-                # Automatic intent detection: web search or deep research when needed
+                # Automatic ChatGPT-style web search / deep research with query rewriting & parallel fetch
                 web_intent = detect_web_intent(user_input)
                 sources_results: List[Dict[str, str]] = []
                 prompt_to_send = user_input
+                today = datetime.now().strftime("%Y-%m-%d")
                 if web_intent == "research":
-                    context, sources_results = deep_research(user_input, max_results=5, max_pages=3)
+                    context, sources_results, _ = smart_web_search(
+                        user_input, history=history[-6:], provider_manager=provider_manager,
+                        mode="research", max_results=7, max_pages=5,
+                    )
                     if sources_results:
                         prompt_to_send = (
-                            f"Answer the user's request thoroughly using these multiple web sources. "
-                            f"Give a direct answer first, use plain paragraphs/bullets (not tables unless asked), "
-                            f"and cite sources inline using [1], [2], etc.\n\n"
+                            f"Today's date is {today}. Answer the user's request thoroughly like ChatGPT using "
+                            f"these multiple web sources. Give a direct answer first, use plain paragraphs/bullets "
+                            f"(not tables unless asked), and cite sources inline using [1], [2], etc.\n\n"
                             f"Request: {user_input}\n\n"
                             f"Sources:\n{context}"
                         )
                 elif web_intent == "search":
-                    # Fetch excerpts from top 2 pages so the bot gives real answers, not just link lists
-                    context, sources_results = deep_research(user_input, max_results=5, max_pages=2)
+                    context, sources_results, _ = smart_web_search(
+                        user_input, history=history[-6:], provider_manager=provider_manager,
+                        mode="search", max_results=6, max_pages=4,
+                    )
                     if sources_results:
                         prompt_to_send = (
-                            f"Give a direct, complete plain-text answer to the user's question using these web results "
-                            f"and page excerpts. Extract and explain the actual facts clearly — do NOT just list links "
-                            f"or say the results only contain links, and do NOT create a table unless explicitly asked. "
-                            f"Cite sources inline using [1], [2], etc.\n\n"
+                            f"Today's date is {today}. Give a direct, complete ChatGPT-style answer to the user's "
+                            f"question using the web results and relevant page content below. Synthesize the real "
+                            f"facts clearly in plain text — do NOT just list links or say the results only contain links, "
+                            f"and do NOT create a table unless explicitly asked. Cite sources inline using [1], [2], etc.\n\n"
                             f"Question: {user_input}\n\n"
-                            f"Web Results:\n{context}"
+                            f"Web Sources:\n{context}"
                         )
 
                 response, winning_provider = provider_manager.generate(prompt_to_send, history[-20:])
