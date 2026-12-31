@@ -37,6 +37,8 @@ from web_tools import (
     build_search_context,
     deep_research,
     detect_web_intent,
+    extract_weather_location,
+    fetch_live_weather,
     format_sources_footer,
     web_search,
 )
@@ -851,6 +853,19 @@ def main():
                     print("\n[Chat history cleared]\n")
                     continue
 
+                # Fast direct live weather lookup (avoids vague search-link tables)
+                weather_loc = extract_weather_location(user_input)
+                if weather_loc:
+                    live_weather = fetch_live_weather(weather_loc)
+                    if live_weather:
+                        if db is not None and session_id is not None:
+                            db.add_message(session_id, "user", user_input)
+                            db.add_message(session_id, "bot", live_weather)
+                        history.append({"role": "user", "content": user_input})
+                        history.append({"role": "bot", "content": live_weather})
+                        print(f"\nBot:\n\n{live_weather}\n\nCurrent Provider: Open-Meteo (Live Weather)\n")
+                        continue
+
                 # Automatic intent detection: web search or deep research when needed
                 web_intent = detect_web_intent(user_input)
                 sources_results: List[Dict[str, str]] = []
@@ -860,7 +875,8 @@ def main():
                     if sources_results:
                         prompt_to_send = (
                             f"Answer the user's request thoroughly using these multiple web sources. "
-                            f"Cite relevant sources inline using [1], [2], etc.\n\n"
+                            f"Give a direct answer first, use plain paragraphs/bullets (not tables unless asked), "
+                            f"and cite sources inline using [1], [2], etc.\n\n"
                             f"Request: {user_input}\n\n"
                             f"Sources:\n{context}"
                         )
@@ -869,8 +885,8 @@ def main():
                     if sources_results:
                         context = build_search_context(sources_results)
                         prompt_to_send = (
-                            f"Answer the user's question using these current web search results. "
-                            f"Cite relevant sources inline using [1], [2], etc.\n\n"
+                            f"Give a direct, concise plain-text answer to the user's question using these web results. "
+                            f"Do NOT create a table unless explicitly asked. Cite sources inline using [1], [2], etc.\n\n"
                             f"Question: {user_input}\n\n"
                             f"Web Results:\n{context}"
                         )

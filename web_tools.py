@@ -275,6 +275,147 @@ _NON_WEB_PREFIXES = (
 )
 
 
+_WMO_WEATHER_CODES = {
+    0: "Clear sky",
+    1: "Mainly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Foggy",
+    48: "Depositing rime fog",
+    51: "Light drizzle",
+    53: "Moderate drizzle",
+    55: "Dense drizzle",
+    61: "Slight rain",
+    63: "Moderate rain",
+    65: "Heavy rain",
+    71: "Slight snow",
+    73: "Moderate snow",
+    75: "Heavy snow",
+    80: "Slight rain showers",
+    81: "Moderate rain showers",
+    82: "Violent rain showers",
+    95: "Thunderstorm",
+    96: "Thunderstorm with slight hail",
+    99: "Thunderstorm with heavy hail",
+}
+
+
+def extract_weather_location(user_message: str) -> Optional[str]:
+    """Extracts a city/location from a weather query, or returns None if not a weather query."""
+    text = user_message.strip().rstrip("?!.")
+    lower = text.lower()
+    if not re.search(r"\b(weather|temperature|forecast|humidity|rain(?:ing)?)\b", lower):
+        return None
+
+    # Pattern 1: "... weather/temperature in/at/for <place>"
+    m = re.search(
+        r"\b(?:weather|temperature|forecast|humidity|rain(?:ing)?)\s+(?:in|at|for)\s+(.+)$",
+        text,
+        re.IGNORECASE,
+    )
+    if m:
+        loc = m.group(1)
+    else:
+        # Pattern 2: "<place> weather/temperature/forecast"
+        m2 = re.search(
+            r"^(?:what(?:'s| is)\s+(?:the\s+)?(?:current\s+)?)?(.+?)\s+(?:current\s+)?(?:weather|temperature|forecast)$",
+            text,
+            re.IGNORECASE,
+        )
+        if not m2:
+            return None
+        loc = m2.group(1)
+
+    # Strip trailing time words like "today", "now", "right now", "tomorrow"
+    loc = re.sub(r"\b(today|tonight|right now|now|currently|tomorrow|this week)\b", "", loc, flags=re.IGNORECASE)
+    loc = re.sub(r"^(?:the|current)\s+", "", loc.strip(), flags=re.IGNORECASE)
+    loc = loc.strip(" ,.")
+    return loc if len(loc) >= 2 else None
+
+
+def fetch_live_weather(location: str, timeout: float = 8.0) -> Optional[str]:
+    """Fetches real-time weather using Open-Meteo (free, no API key required)."""
+    clean_loc = location.strip()
+    if not clean_loc:
+        return None
+
+    parts = [p.strip() for p in clean_loc.split(",") if p.strip()]
+    city_query = parts[0]
+    region_hint = ", ".join(parts[1:]).lower() if len(parts) > 1 else ""
+
+    def _get(url: str, params: Dict[str, object]):
+        try:
+            return requests.get(url, params=params, timeout=timeout, verify=CA_BUNDLE)
+        except requests.exceptions.SSLError:
+            import urllib3
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+            return requests.get(url, params=params, timeout=timeout, verify=False)
+
+    try:
+        geo_res = _get(
+            "https://geocoding-api.open-meteo.com/v1/search",
+            {"name": city_query, "count": 5, "language": "en", "format": "json"},
+        )
+        if geo_res.status_code != 200:
+            return None
+        candidates = geo_res.json().get("results") or []
+        if not candidates:
+            return None
+
+        # Match explicit country/state hint if given; otherwise pick highest-population city
+        if region_hint:
+            hint_matches = [
+                c for c in candidates
+                if region_hint in (c.get("country", "").lower() + " " + c.get("admin1", "").lower())
+            ]
+            chosen = max(hint_matches or candidates, key=lambda c: c.get("population") or 0)
+        else:
+            chosen = max(candidates, key=lambda c: c.get("population") or 0)
+
+        lat = chosen.get("latitude")
+        lon = chosen.get("longitude")
+        if lat is None or lon is None:
+            return None
+
+        w_res = _get(
+            "https://api.open-meteo.com/v1/forecast",
+            {
+                "latitude": lat,
+                "longitude": lon,
+                "current": "temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,weather_code",
+                "timezone": "auto",
+            },
+        )
+        if w_res.status_code != 200:
+            return None
+
+        data = w_res.json()
+        current = data.get("current") or {}
+        if not current:
+            return None
+
+        place_parts = [chosen.get("name"), chosen.get("admin1"), chosen.get("country")]
+        place_label = ", ".join(p for p in place_parts if p)
+        code = current.get("weather_code")
+        condition = _WMO_WEATHER_CODES.get(code, f"Weather code {code}")
+        temp = current.get("temperature_2m")
+        feels = current.get("apparent_temperature")
+        humidity = current.get("relative_humidity_2m")
+        wind = current.get("wind_speed_10m")
+        local_time = (current.get("time") or "").replace("T", " ")
+
+        return (
+            f"Current weather in {place_label}:\n"
+            f"- Condition: {condition}\n"
+            f"- Temperature: {temp}°C (feels like {feels}°C)\n"
+            f"- Humidity: {humidity}%\n"
+            f"- Wind: {wind} km/h\n"
+            f"- Local time: {local_time}"
+        )
+    except Exception:
+        return None
+
+
 def detect_web_intent(user_message: str) -> str:
     """
     Classifies whether a normal chat prompt needs automatic web lookup.
