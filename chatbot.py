@@ -83,7 +83,6 @@ SLASH_COMMANDS_INFO: List[Tuple[str, str]] = [
     ("/clear", "Clear current chat history"),
     ("/help", "Show help message"),
     ("/exit", "Enter watched mode or exit"),
-    ("/bye", "Exit chatbot completely"),
     ("/quit", "Exit chatbot completely"),
 ]
 SLASH_COMMANDS = tuple(cmd for cmd, _ in SLASH_COMMANDS_INFO)
@@ -173,7 +172,7 @@ def print_startup_header(provider_manager: MultiProviderManager, persist: bool =
     print(f"\n{APP_NAME} v{APP_VERSION}")
     print(f"Provider : {provider_line}")
     print(f"Memory   : {memory_line}")
-    print("Type '/' for commands | Up/Down for history | /bye to exit\n")
+    print("Type '/' for commands | Up/Down for history | /quit to exit\n")
 
 
 def print_help(persist: bool = False):
@@ -197,7 +196,7 @@ Commands ({mode_note}):
   /clear          - Clear current conversation history
   /help           - Show this help message (alias: /?)
   /exit           - Enter watched terminal mode (or press Enter to exit)
-  /bye, /quit     - Exit the chatbot completely
+  /quit           - Exit the chatbot completely
 
 Tips: Use Up/Down arrows for prompt history and Tab to autocomplete /commands.
       Web search and deep research trigger automatically when needed.
@@ -1009,7 +1008,7 @@ def main():
 
                 cmd = user_input.lower()
 
-                if cmd in ("/quit", "/bye", "quit", "bye", ":q"):
+                if cmd in ("/quit", "quit", ":q"):
                     break
 
                 if cmd in ("/exit", "exit"):
