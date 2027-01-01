@@ -44,7 +44,7 @@ from config import (
     save_api_key_to_env,
 )
 from database import ChatDatabase
-from launcher import show_configure_menu, show_main_menu
+from launcher import show_configure_menu, show_main_menu, show_provider_select_menu
 from text_formatter import format_response
 from providers import MultiProviderManager, reload_env_vars
 from watcher import (
@@ -702,6 +702,60 @@ def _configure_stdio_encoding() -> None:
                 pass
 
 
+def _run_provider_selection(
+    provider_manager: MultiProviderManager,
+    persist: bool,
+    session_env_keys: Set[str],
+) -> bool:
+    """
+    Startup provider selection step.
+    - Groq / OpenRouter: prompts for API key and activates it.
+    - Ollama: notifies that it is still in development and returns to selection.
+    Returns True to continue into the launcher/chat, False to exit.
+    """
+    while True:
+        try:
+            choice = show_provider_select_menu(APP_NAME, APP_VERSION)
+        except Exception:
+            return True
+
+        if choice is None:
+            return False
+
+        if choice == "ollama":
+            print("\nOllama is still in development.\n")
+            try:
+                input("Press Enter to choose another provider...")
+            except (KeyboardInterrupt, EOFError):
+                return False
+            continue
+
+        label = "Groq" if choice == "groq" else "OpenRouter"
+        key_hint = "gsk_..." if choice == "groq" else "sk-or-..."
+        url_hint = "https://console.groq.com/keys" if choice == "groq" else "https://openrouter.ai/keys"
+
+        print(f"\nSelected provider: {label}")
+        print(f"Get a key at: {url_hint}")
+        try:
+            user_key = input(f"Enter {label} API key ({key_hint}) [Enter to skip]: ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return False
+
+        if user_key:
+            if len(user_key) < 15:
+                print("\nInvalid key provided (too short). Using existing configuration.\n")
+                provider_manager.set_provider(choice)
+            else:
+                msg = _save_and_activate_key(
+                    choice, user_key, provider_manager, persist=persist, session_env_keys=session_env_keys
+                )
+                print(f"\n{msg}\n")
+        else:
+            provider_manager.set_provider(choice)
+        return True
+
+
 def _run_configure_flow(
     provider_manager: MultiProviderManager,
     persist: bool,
@@ -719,7 +773,14 @@ def _run_configure_flow(
         choice = show_configure_menu(APP_NAME, APP_VERSION, active.display_name, current_model)
         if choice in (None, "back"):
             return
-        if choice in ("groq", "openrouter", "ollama"):
+        if choice == "ollama":
+            print("\nOllama is still in development.\n")
+            try:
+                input("Press Enter to continue...")
+            except (KeyboardInterrupt, EOFError):
+                return
+            continue
+        if choice in ("groq", "openrouter"):
             _, msg = provider_manager.set_provider(choice)
             print(f"\n{msg}\n")
             continue
@@ -947,6 +1008,8 @@ def main():
                 return
 
         if sys.stdin.isatty() and sys.stdout.isatty():
+            if not _run_provider_selection(provider_manager, persist, session_env_keys):
+                return
             enter_chat = _run_interactive_launcher(
                 provider_manager, history, db, session_id, persist, session_env_keys
             )

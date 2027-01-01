@@ -118,6 +118,22 @@ def show_main_menu(app_name: str, app_version: str, provider_label: str) -> Opti
     return _run_menu(header, items, allow_configure_key=True)
 
 
+def show_provider_select_menu(app_name: str, app_version: str) -> Optional[str]:
+    """Asks the user which AI provider they prefer on startup."""
+    items: List[MenuItem] = [
+        ("groq", "Groq", "Fast cloud AI (enter your Groq API key)"),
+        ("openrouter", "OpenRouter", "Multi-model router (enter your OpenRouter API key)"),
+        ("ollama", "Ollama (still in development)", "Local offline models - still in development"),
+    ]
+    header = f"{app_name} {app_version} — Which provider do you prefer?"
+    return _run_menu(
+        header,
+        items,
+        footer="↑/↓ navigate • enter select • esc quit",
+        allow_configure_key=False,
+    )
+
+
 def show_configure_menu(
     app_name: str,
     app_version: str,
@@ -128,7 +144,7 @@ def show_configure_menu(
     items: List[MenuItem] = [
         ("groq", "Use Groq (Primary)", "Fast cloud inference with automatic fallback"),
         ("openrouter", "Use OpenRouter (Secondary)", "Free & multi-model router fallback"),
-        ("ollama", "Use Ollama (Fallback)", "Local offline models on localhost:11434"),
+        ("ollama", "Use Ollama (still in development)", "Local offline models - still in development"),
         ("model", "Change model", f"Current model: {current_model}"),
         ("key", "Set / update API key", "Activated for this session (clears on exit)"),
         ("back", "Back", "Return to main menu"),
