@@ -938,7 +938,13 @@ def main():
 
     reload_env_vars()
     provider_manager = MultiProviderManager()
-    ensure_api_keys(provider_manager, persist=persist, session_env_keys=session_env_keys)
+    is_interactive_launch = (
+        sys.stdin.isatty()
+        and sys.stdout.isatty()
+        and not (code_mode or shell_mode or cli_file_args is not None or cli_watch_path is not None)
+    )
+    if not is_interactive_launch:
+        ensure_api_keys(provider_manager, persist=persist, session_env_keys=session_env_keys)
 
     db = None
     session_id = None
