@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "4.6.3"
+APP_VERSION = "4.6.4"
 APP_SUBTITLE = "General-Purpose Terminal AI Assistant"
 
 

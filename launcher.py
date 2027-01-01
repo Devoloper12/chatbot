@@ -7,7 +7,7 @@ using `prompt_toolkit` (already a dependency; falls back cleanly on non-TTY).
 =============================================================================
 """
 
-from typing import Callable, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 
 MenuItem = Tuple[str, str, str]  # (action_id, title, subtitle)
@@ -20,6 +20,28 @@ MAIN_MENU_ITEMS: List[MenuItem] = [
 ]
 
 
+def _run_fallback_menu(header: str, items: List[MenuItem]) -> Optional[str]:
+    """Plain numbered menu fallback when prompt_toolkit is unavailable on a terminal."""
+    print(f"\n{header}\n")
+    for idx, (_, title, subtitle) in enumerate(items, 1):
+        print(f"  {idx}. {title}")
+        print(f"     {subtitle}")
+    print()
+    while True:
+        try:
+            raw = input(f"Select option (1-{len(items)}, or 'q' to quit): ").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return None
+        if raw in ("q", "quit", "exit"):
+            return None
+        if raw.isdigit():
+            choice_idx = int(raw) - 1
+            if 0 <= choice_idx < len(items):
+                return items[choice_idx][0]
+        print(f"Please enter a number from 1 to {len(items)}, or 'q' to quit.")
+
+
 def _run_menu(
     header: str,
     items: List[MenuItem],
@@ -27,16 +49,20 @@ def _run_menu(
     allow_configure_key: bool = True,
 ) -> Optional[str]:
     """
-    Displays a monochrome arrow-key menu and returns the selected action_id,
-    'configure' when Right Arrow is pressed (if enabled), or None on Esc/Ctrl+C.
+    Displays a monochrome arrow-key menu using prompt_toolkit and returns the
+    selected action_id, 'configure' on Right Arrow (if enabled), or None on Esc/Ctrl+C.
+    Falls back to a clean numbered menu if prompt_toolkit is unavailable or fails.
     """
-    from prompt_toolkit.application import Application
-    from prompt_toolkit.formatted_text import FormattedText
-    from prompt_toolkit.key_binding import KeyBindings
-    from prompt_toolkit.layout import Layout
-    from prompt_toolkit.layout.containers import Window
-    from prompt_toolkit.layout.controls import FormattedTextControl
-    from prompt_toolkit.styles import Style
+    try:
+        from prompt_toolkit.application import Application
+        from prompt_toolkit.formatted_text import FormattedText
+        from prompt_toolkit.key_binding import KeyBindings
+        from prompt_toolkit.layout import Layout
+        from prompt_toolkit.layout.containers import Window
+        from prompt_toolkit.layout.controls import FormattedTextControl
+        from prompt_toolkit.styles import Style
+    except ImportError:
+        return _run_fallback_menu(header, items)
 
     state = {"index": 0, "result": None}
 
@@ -96,15 +122,18 @@ def _run_menu(
         "footer": "#888888",
     })
 
-    app = Application(
-        layout=Layout(Window(content=FormattedTextControl(_render_text))),
-        key_bindings=kb,
-        style=style,
-        full_screen=False,
-        erase_when_done=True,
-    )
-    app.run()
-    return state["result"]
+    try:
+        app = Application(
+            layout=Layout(Window(content=FormattedTextControl(_render_text))),
+            key_bindings=kb,
+            style=style,
+            full_screen=False,
+            erase_when_done=True,
+        )
+        app.run()
+        return state["result"]
+    except Exception:
+        return _run_fallback_menu(header, items)
 
 
 def show_main_menu(app_name: str, app_version: str, provider_label: str) -> Optional[str]:
