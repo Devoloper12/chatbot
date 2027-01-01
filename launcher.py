@@ -1,0 +1,142 @@
+"""
+=============================================================================
+Ollama-Style Interactive Terminal Launcher Menu
+=============================================================================
+Provides a clean monochrome arrow-key launcher matching Ollama's startup UI
+using `prompt_toolkit` (already a dependency; falls back cleanly on non-TTY).
+=============================================================================
+"""
+
+from typing import Callable, List, Optional, Tuple
+
+
+MenuItem = Tuple[str, str, str]  # (action_id, title, subtitle)
+
+MAIN_MENU_ITEMS: List[MenuItem] = [
+    ("chat", "Chat with a model", "Start an interactive chat with automatic fallback"),
+    ("file", "Solve a text file", "Read question(s) from a .txt file and write the solution"),
+    ("watch", "Watch terminal errors", "Silent PTY mode across SSH; logs fixes only to .txt"),
+    ("code", "Code generator (-c)", "Generate clean raw code without extra text"),
+    ("shell", "Shell command helper (-s)", "Generate a terminal command and confirm before running"),
+    ("configure", "Configure provider & key", "Switch Groq / OpenRouter / Ollama, model, or API key"),
+]
+
+
+def _run_menu(
+    header: str,
+    items: List[MenuItem],
+    footer: str = "↑/↓ navigate • enter launch • → configure • esc quit",
+    allow_configure_key: bool = True,
+) -> Optional[str]:
+    """
+    Displays a monochrome arrow-key menu and returns the selected action_id,
+    'configure' when Right Arrow is pressed (if enabled), or None on Esc/Ctrl+C.
+    """
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.formatted_text import FormattedText
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.layout import Layout
+    from prompt_toolkit.layout.containers import Window
+    from prompt_toolkit.layout.controls import FormattedTextControl
+    from prompt_toolkit.styles import Style
+
+    state = {"index": 0, "result": None}
+
+    def _render_text() -> FormattedText:
+        frags: List[Tuple[str, str]] = [("class:header", f"{header}\n\n")]
+        for i, (_, title, subtitle) in enumerate(items):
+            if i == state["index"]:
+                frags.append(("class:selected", f"▸ {title}"))
+            else:
+                frags.append(("class:item", f"  {title}"))
+            frags.append(("", "\n"))
+            frags.append(("class:desc", f"    {subtitle}\n\n"))
+        frags.append(("class:footer", f"{footer}\n"))
+        return FormattedText(frags)
+
+    kb = KeyBindings()
+
+    @kb.add("up")
+    def _up(event):
+        state["index"] = (state["index"] - 1) % len(items)
+
+    @kb.add("down")
+    def _down(event):
+        state["index"] = (state["index"] + 1) % len(items)
+
+    @kb.add("k")
+    def _k(event):
+        state["index"] = (state["index"] - 1) % len(items)
+
+    @kb.add("j")
+    def _j(event):
+        state["index"] = (state["index"] + 1) % len(items)
+
+    @kb.add("enter")
+    def _enter(event):
+        state["result"] = items[state["index"]][0]
+        event.app.exit()
+
+    @kb.add("right")
+    def _right(event):
+        if allow_configure_key:
+            state["result"] = "configure"
+            event.app.exit()
+
+    @kb.add("escape")
+    @kb.add("c-c")
+    @kb.add("c-d")
+    def _cancel(event):
+        state["result"] = None
+        event.app.exit()
+
+    style = Style.from_dict({
+        "header": "bold #e4e4e4",
+        "selected": "bg:#3a3a3a #ffffff bold",
+        "item": "#d0d0d0",
+        "desc": "#888888",
+        "footer": "#888888",
+    })
+
+    app = Application(
+        layout=Layout(Window(content=FormattedTextControl(_render_text))),
+        key_bindings=kb,
+        style=style,
+        full_screen=False,
+        erase_when_done=True,
+    )
+    app.run()
+    return state["result"]
+
+
+def show_main_menu(app_name: str, app_version: str, provider_label: str) -> Optional[str]:
+    """Shows the Ollama-style main startup launcher menu."""
+    items = list(MAIN_MENU_ITEMS)
+    # Show current provider right in the chat subtitle
+    items[0] = ("chat", "Chat with a model", f"Start an interactive chat ({provider_label})")
+    header = f"{app_name} {app_version}"
+    return _run_menu(header, items, allow_configure_key=True)
+
+
+def show_configure_menu(
+    app_name: str,
+    app_version: str,
+    current_provider: str,
+    current_model: str,
+) -> Optional[str]:
+    """Shows the provider / model / API key configuration submenu."""
+    items: List[MenuItem] = [
+        ("groq", "Use Groq (Primary)", "Fast cloud inference with automatic fallback"),
+        ("openrouter", "Use OpenRouter (Secondary)", "Free & multi-model router fallback"),
+        ("ollama", "Use Ollama (Fallback)", "Local offline models on localhost:11434"),
+        ("model", "Change model", f"Current model: {current_model}"),
+        ("key", "Set / update API key", "Activated for this session (clears on exit)"),
+        ("back", "Back", "Return to main menu"),
+    ]
+    header = f"{app_name} {app_version} — Configure ({current_provider})"
+    return _run_menu(
+        header,
+        items,
+        footer="↑/↓ navigate • enter select • esc back",
+        allow_configure_key=False,
+    )

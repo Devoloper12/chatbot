@@ -44,6 +44,7 @@ from config import (
     save_api_key_to_env,
 )
 from database import ChatDatabase
+from launcher import show_configure_menu, show_main_menu
 from text_formatter import format_response
 from providers import MultiProviderManager, reload_env_vars
 from watcher import (
@@ -701,6 +702,109 @@ def _configure_stdio_encoding() -> None:
                 pass
 
 
+def _run_configure_flow(
+    provider_manager: MultiProviderManager,
+    persist: bool,
+    session_env_keys: Set[str],
+) -> None:
+    """Interactive Ollama-style configure submenu for provider, model, and key."""
+    env_map = {
+        "groq": "GROQ_MODEL",
+        "openrouter": "OPENROUTER_MODEL",
+        "ollama": "OLLAMA_MODEL",
+    }
+    while True:
+        active = provider_manager.get_current_provider()
+        current_model = getattr(active, "model", "unknown")
+        choice = show_configure_menu(APP_NAME, APP_VERSION, active.display_name, current_model)
+        if choice in (None, "back"):
+            return
+        if choice in ("groq", "openrouter", "ollama"):
+            _, msg = provider_manager.set_provider(choice)
+            print(f"\n{msg}\n")
+            continue
+        if choice == "model":
+            new_model = input(f"Enter model for {active.display_name} (current: {current_model}): ").strip()
+            if new_model:
+                env_key = env_map.get(active.name)
+                if env_key:
+                    save_api_key_to_env(env_key, new_model, persist=persist)
+                    if not persist:
+                        session_env_keys.add(env_key)
+                    active.refresh_config()
+                print(f"\nSwitched {active.display_name} model to: {new_model}\n")
+            continue
+        if choice == "key":
+            new_key = input("Enter API Key (Groq 'gsk_...' or OpenRouter 'sk-or-...'): ").strip()
+            if new_key:
+                msg = apply_and_save_key(
+                    new_key, provider_manager, persist=persist, session_env_keys=session_env_keys
+                )
+                print(f"\n{msg}\n")
+
+
+def _run_interactive_launcher(
+    provider_manager: MultiProviderManager,
+    history: List[Dict[str, str]],
+    db: Optional[ChatDatabase],
+    session_id: Optional[int],
+    persist: bool,
+    session_env_keys: Set[str],
+) -> bool:
+    """
+    Runs the Ollama-style startup launcher menu.
+    Returns True to enter interactive chat mode, False to exit cleanly.
+    """
+    while True:
+        active = provider_manager.get_current_provider()
+        model_name = getattr(active, "model", "")
+        provider_label = f"{active.display_name} · {model_name}" if model_name else active.display_name
+        try:
+            action = show_main_menu(APP_NAME, APP_VERSION, provider_label)
+        except Exception:
+            # Fallback safely if terminal does not support prompt_toolkit Application
+            return True
+
+        if action is None:
+            return False
+        if action == "chat":
+            return True
+        if action == "configure":
+            _run_configure_flow(provider_manager, persist, session_env_keys)
+            continue
+        if action == "file":
+            raw_arg = input("Enter text file path (or press Enter to go back): ").strip()
+            in_path, out_path = _parse_file_args(raw_arg)
+            if in_path is not None:
+                solve_text_file(in_path, out_path, provider_manager, history, db=db, session_id=session_id)
+                input("Press Enter to return to menu...")
+            continue
+        if action == "watch":
+            raw_watch = input("Enter error suggestion .txt file path (or press Enter to go back): ").strip()
+            watch_path, _ = _parse_file_args(raw_watch)
+            if watch_path is not None:
+                result = watch_terminal(watch_path, provider_manager)
+                if result == "quit":
+                    return False
+            continue
+        if action == "code":
+            prompt_text = input("Describe the code you want: ").strip()
+            if prompt_text:
+                print()
+                run_code_only_mode(prompt_text, provider_manager)
+                print()
+                input("Press Enter to return to menu...")
+            continue
+        if action == "shell":
+            prompt_text = input("Describe the command you want: ").strip()
+            if prompt_text:
+                print()
+                run_shell_command_mode(prompt_text, provider_manager)
+                print()
+                input("Press Enter to return to menu...")
+            continue
+
+
 def main():
     _configure_stdio_encoding()
     args = sys.argv[1:]
@@ -840,6 +944,13 @@ def main():
         if cli_watch_path is not None:
             action = watch_terminal(cli_watch_path, provider_manager)
             if action == "quit":
+                return
+
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            enter_chat = _run_interactive_launcher(
+                provider_manager, history, db, session_id, persist, session_env_keys
+            )
+            if not enter_chat:
                 return
 
         print_startup_header(provider_manager, persist=persist)
