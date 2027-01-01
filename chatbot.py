@@ -736,24 +736,22 @@ def _run_provider_selection(
 
         print(f"\nSelected provider: {label}")
         print(f"Get a key at: {url_hint}")
-        try:
-            user_key = input(f"Enter {label} API key ({key_hint}) [Enter to skip]: ").strip()
-        except (KeyboardInterrupt, EOFError):
-            print()
-            return False
+        while True:
+            try:
+                user_key = input(f"Enter {label} API key ({key_hint}) [required, Ctrl+C to cancel]: ").strip()
+            except (KeyboardInterrupt, EOFError):
+                print()
+                return False
 
-        if user_key:
-            if len(user_key) < 15:
-                print("\nInvalid key provided (too short). Using existing configuration.\n")
-                provider_manager.set_provider(choice)
-            else:
-                msg = _save_and_activate_key(
-                    choice, user_key, provider_manager, persist=persist, session_env_keys=session_env_keys
-                )
-                print(f"\n{msg}\n")
-        else:
-            provider_manager.set_provider(choice)
-        return True
+            if not user_key or len(user_key) < 15:
+                print(f"\nA valid {label} API key is required before continuing (minimum 15 characters).\n")
+                continue
+
+            msg = _save_and_activate_key(
+                choice, user_key, provider_manager, persist=persist, session_env_keys=session_env_keys
+            )
+            print(f"\n{msg}\n")
+            return True
 
 
 def _run_configure_flow(
