@@ -846,22 +846,6 @@ def _run_interactive_launcher(
                 if result == "quit":
                     return False
             continue
-        if action == "code":
-            prompt_text = input("Describe the code you want: ").strip()
-            if prompt_text:
-                print()
-                run_code_only_mode(prompt_text, provider_manager)
-                print()
-                input("Press Enter to return to menu...")
-            continue
-        if action == "shell":
-            prompt_text = input("Describe the command you want: ").strip()
-            if prompt_text:
-                print()
-                run_shell_command_mode(prompt_text, provider_manager)
-                print()
-                input("Press Enter to return to menu...")
-            continue
 
 
 def main():

@@ -16,8 +16,6 @@ MAIN_MENU_ITEMS: List[MenuItem] = [
     ("chat", "Chat with a model", "Start an interactive chat with automatic fallback"),
     ("file", "Solve a text file", "Read question(s) from a .txt file and write the solution"),
     ("watch", "Watch terminal errors", "Silent PTY mode across SSH; logs fixes only to .txt"),
-    ("code", "Code generator (-c)", "Generate clean raw code without extra text"),
-    ("shell", "Shell command helper (-s)", "Generate a terminal command and confirm before running"),
     ("configure", "Configure provider & key", "Switch Groq / OpenRouter / Ollama, model, or API key"),
 ]
 
