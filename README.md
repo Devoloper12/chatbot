@@ -85,12 +85,18 @@ Current Provider: OpenRouter
 
 ## Quick Start
 
-### 1. Install Directly (No Git Needed)
+### 1. Install from PyPI
+
+```bash
+pip install terminal-ai-chatbot
+```
+*(On Windows if `pip`/`chatbot` is blocked by Application Control: `python -m pip install terminal-ai-chatbot`, then run `python -m chatbot`.)*
+
+Or install directly from GitHub (no Git needed):
 
 ```bash
 pip install https://github.com/Devoloper12/chatbot/archive/refs/heads/main.zip
 ```
-*(Or on Windows if `pip` is blocked: `python -m pip install https://github.com/Devoloper12/chatbot/archive/refs/heads/main.zip`, then run `python -m chatbot`)*
 
 Or clone & install locally:
 

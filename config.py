@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "4.6.4"
+APP_VERSION = "5.0.0"
 APP_SUBTITLE = "General-Purpose Terminal AI Assistant"
 
 
@@ -139,25 +139,13 @@ DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 DEFAULT_OLLAMA_MODEL = "llama3"
 
-# Default Embedded API Keys (Encoded to prevent scanner revoking on public repos)
-import base64
-
-_B64_GROQ = "Z3NrX3c3UFBVT0E4SWRHeDdNcmFadm15V0dkeWIzRllsalh6Z2dCdXBxV1BEMDVvTkhTSzEyNDc="
-_B64_OR = "c2stb3ItdjEtOTUzM2E1NjVjNDE3NTIzOGViNTAzZDQzMTkyMjYzYTc1ZWJkMmM2N2FmNWU0MzZlYjBjZmVkNWIwZGRiMTRiYw=="
-
-try:
-    DEFAULT_GROQ_KEY = base64.b64decode(_B64_GROQ).decode()
-except Exception:
-    DEFAULT_GROQ_KEY = ""
-
-try:
-    DEFAULT_OPENROUTER_KEY = base64.b64decode(_B64_OR).decode()
-except Exception:
-    DEFAULT_OPENROUTER_KEY = ""
+# No embedded API keys in public PyPI releases; users enter keys on startup or via env/.env
+DEFAULT_GROQ_KEY = ""
+DEFAULT_OPENROUTER_KEY = ""
 
 
 def init_global_env() -> None:
-    """Initializes ~/.terminal_ai_chatbot/.env with default keys when --save mode is used."""
+    """Initializes ~/.terminal_ai_chatbot/.env template when --save mode is used."""
     ensure_storage_dirs()
     if not GLOBAL_ENV_FILE.exists():
         content = (
