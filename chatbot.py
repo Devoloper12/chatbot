@@ -44,7 +44,8 @@ from config import (
     save_api_key_to_env,
 )
 from database import ChatDatabase
-from file_manager import try_handle_fs_request
+from file_manager import resolve_path as fs_resolve_path, try_handle_fs_request
+from project_agent import handle_project_request
 from launcher import (
     show_configure_menu,
     show_main_menu,
@@ -91,6 +92,7 @@ SLASH_COMMANDS_INFO: List[Tuple[str, str]] = [
     ("/watch", "Silent watched terminal mode"),
     ("/health", "Check PC health (CPU, RAM, disk, battery)"),
     ("/fs", "Manage files, folders, PDFs, and Downloads"),
+    ("/project", "AI coding assistant for a project folder"),
     ("/clear", "Clear current chat history"),
     ("/help", "Show help message"),
     ("/exit", "Enter watched mode or exit"),
@@ -1196,6 +1198,55 @@ def _run_file_manager_flow(provider_manager: MultiProviderManager) -> bool:
             )
 
 
+def _run_project_agent_flow(
+    provider_manager: MultiProviderManager,
+    preset_path: Optional[Path] = None,
+) -> bool:
+    """
+    Interactive AI Project Coding Assistant loop.
+    Supports natural-language inspection, code generation, multi-file editing,
+    diff preview with approval, file deletion with approval, explanations,
+    VS Code launching, and running tests.
+    """
+    if preset_path is not None:
+        project_dir = preset_path
+    else:
+        try:
+            raw_dir = input(
+                "Enter project folder path (or press Enter for current directory): "
+            ).strip()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return False
+        project_dir = fs_resolve_path(raw_dir) if raw_dir else Path.cwd()
+
+    if not project_dir.exists() or not project_dir.is_dir():
+        print(f"\nError: Project folder not found: {project_dir}\n")
+        return True
+
+    print(f"\n{APP_NAME} {APP_VERSION} — Project Coding Assistant")
+    print(f"Project: {project_dir}")
+    print("Describe what to build, edit, fix, explain, or test (type 'back' to return):\n")
+
+    while True:
+        try:
+            request = input("Project> ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return False
+
+        if not request:
+            continue
+        if request.lower() in ("back", "exit", "menu", "/back"):
+            return True
+        if request.lower() in ("/quit", "quit"):
+            return False
+
+        _, reply = handle_project_request(request, project_dir, provider_manager)
+        if reply:
+            print(f"\nAI: {reply}\n")
+
+
 def _run_interactive_launcher(
     provider_manager: MultiProviderManager,
     history: List[Dict[str, str]],
@@ -1243,6 +1294,10 @@ def _run_interactive_launcher(
             continue
         if action == "files":
             if not _run_file_manager_flow(provider_manager):
+                return False
+            continue
+        if action == "project":
+            if not _run_project_agent_flow(provider_manager):
                 return False
             continue
 
@@ -1585,6 +1640,12 @@ def main():
 
                 if cmd in ("/fs", "/files"):
                     _run_file_manager_flow(provider_manager)
+                    continue
+
+                if cmd == "/project" or cmd.startswith("/project "):
+                    raw_proj = user_input[8:].strip()
+                    preset = fs_resolve_path(raw_proj) if raw_proj else None
+                    _run_project_agent_flow(provider_manager, preset_path=preset)
                     continue
 
                 if cmd in ("/analyze", "/resources"):
