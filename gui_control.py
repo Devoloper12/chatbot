@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -242,7 +243,7 @@ def handle_gui_request(
     if os.name != "nt" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         return False, "No desktop display detected (headless terminal). GUI control needs a graphical session."
 
-    os_label = "macOS" if os.uname().sysname == "Darwin" else ("Windows" if os.name == "nt" else "Linux") if hasattr(os, "uname") else ("Windows" if os.name == "nt" else "Linux")
+    os_label = "macOS" if sys.platform == "darwin" else ("Windows" if os.name == "nt" else "Linux")
     prompt = (
         f"OS: {os_label}\n"
         f"Project directory: {project_dir or Path.cwd()}\n"
