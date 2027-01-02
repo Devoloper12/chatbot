@@ -22,9 +22,10 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from gui_control import handle_gui_request
+from gui_control import handle_gui_request, has_pyautogui
 
 
 SKIP_DIRS = {
@@ -294,14 +295,62 @@ def build_diff_preview(
     return "\n\n".join(sections)
 
 
+def _visually_open_files_in_vscode(
+    rel_paths: List[str],
+    announce_fn: Callable[[str], None],
+) -> None:
+    """
+    Visibly moves the mouse into VS Code, opens each changed file via Quick Open
+    (Ctrl+P / Cmd+P), and scrolls briefly so the user can watch the changes live.
+    """
+    if not rel_paths:
+        return
+    if os.name != "nt" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        return
+    if not has_pyautogui():
+        return
+
+    try:
+        import pyautogui
+    except Exception:
+        return
+
+    pyautogui.FAILSAFE = True
+    pyautogui.PAUSE = 0.08
+    mod_key = "command" if sys.platform == "darwin" else "ctrl"
+
+    try:
+        width, height = pyautogui.size()
+        # Move smoothly into the editor area and focus VS Code
+        announce_fn("Focusing VS Code...")
+        pyautogui.moveTo(width // 2, height // 2, duration=0.35)
+        pyautogui.click()
+        time.sleep(0.2)
+
+        for rel_path in rel_paths[:5]:
+            announce_fn(f"Opening {rel_path} in VS Code...")
+            pyautogui.hotkey(mod_key, "p")
+            time.sleep(0.25)
+            pyautogui.write(rel_path, interval=0.03)
+            pyautogui.press("enter")
+            time.sleep(0.4)
+            pyautogui.scroll(-3)
+            time.sleep(0.15)
+    except pyautogui.FailSafeException:
+        announce_fn("GUI preview stopped (mouse moved to top-left corner).")
+    except Exception:
+        pass
+
+
 def apply_operations(
     project_dir: Path,
     operations: List[Dict[str, Any]],
     announce_fn: Callable[[str], None],
-) -> Tuple[int, List[str]]:
+) -> Tuple[int, List[str], List[str]]:
     """Applies approved create/edit/delete operations with live status lines."""
     applied = 0
     errors: List[str] = []
+    touched_files: List[str] = []
 
     for op in operations:
         action = str(op.get("action") or "").lower()
@@ -317,11 +366,13 @@ def apply_operations(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(str(op.get("content") or ""), encoding="utf-8")
                 applied += 1
+                touched_files.append(rel_path)
             elif action == "edit":
                 announce_fn(f"Updating {rel_path}...")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(str(op.get("content") or ""), encoding="utf-8")
                 applied += 1
+                touched_files.append(rel_path)
             elif action == "delete":
                 if not target.exists():
                     continue
@@ -334,7 +385,7 @@ def apply_operations(
         except OSError as err:
             errors.append(f"{rel_path}: {err}")
 
-    return applied, errors
+    return applied, errors, touched_files
 
 
 def _repair_json_text(text: str) -> str:
@@ -546,7 +597,11 @@ def handle_project_request(
             return True, "Changes cancelled. No files were modified."
 
     # Apply operations
-    applied, errors = apply_operations(project_dir, operations, _say)
+    applied, errors, touched_files = apply_operations(project_dir, operations, _say)
+
+    # Visually focus VS Code and open modified/created files using mouse & keyboard
+    if touched_files and sys.stdin.isatty():
+        _visually_open_files_in_vscode(touched_files, _say)
 
     parts: List[str] = []
     if applied:
