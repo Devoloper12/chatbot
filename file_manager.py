@@ -443,13 +443,16 @@ def try_handle_fs_request(
     user_text: str,
     provider_manager,
     confirm_fn: Optional[Callable[[str], bool]] = None,
+    force_parse: bool = False,
 ) -> Tuple[bool, Optional[str]]:
     """
     If user_text asks for a real file-system action, parses it via the AI
     provider, announces the action, asks confirmation for destructive actions,
     executes it, and returns (handled=True, message). Returns (False, None) otherwise.
+    When force_parse=True (inside File System Control mode), always asks the AI
+    to interpret the request even if it uses casual phrasing.
     """
-    if not looks_like_fs_intent(user_text):
+    if not force_parse and not looks_like_fs_intent(user_text):
         return False, None
 
     prompt = f"Current directory: {Path.cwd()}\nOS: {os.name}\nRequest: {user_text}"
