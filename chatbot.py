@@ -395,13 +395,58 @@ def watch_terminal(
 
 
 _COMMON_SHELL_COMMANDS: Tuple[str, ...] = (
-    "cat", "cd", "chat", "chmod", "chown", "clang", "clear", "cls", "copy", "cp",
-    "curl", "del", "df", "dir", "du", "echo", "exit", "find", "g++", "gcc",
-    "git", "grep", "history", "hostname", "kill", "ls", "make", "mkdir", "move",
-    "mv", "nano", "node", "npm", "pip", "pip3", "ps", "pwd", "python", "python3",
-    "rm", "rmdir", "scp", "ssh", "su", "sudo", "tar", "touch", "type", "unzip",
-    "vim", "wget", "whoami", "zip", "/quit",
+    # Windows cmd built-ins & Linux/Bash built-ins + common dev commands
+    "alias", "apt", "apt-get", "assoc", "bg", "break", "call", "cat", "cd",
+    "chat", "chcp", "chmod", "chown", "clang", "clear", "cls", "color", "copy",
+    "cp", "curl", "date", "del", "df", "dir", "docker", "doskey", "du", "echo",
+    "erase", "exit", "export", "fg", "find", "ftype", "g++", "gcc", "git",
+    "goto", "grep", "head", "history", "hostname", "jobs", "kill", "less", "ls",
+    "make", "md", "mkdir", "mklink", "more", "move", "mv", "nano", "node",
+    "npm", "path", "pause", "pip", "pip3", "popd", "prompt", "ps", "pushd",
+    "pwd", "python", "python3", "rd", "read", "ren", "rename", "rm", "rmdir",
+    "scp", "set", "setlocal", "source", "ssh", "start", "su", "sudo",
+    "systemctl", "tail", "tar", "time", "title", "touch", "type", "unalias",
+    "unset", "unzip", "ver", "verify", "vim", "vol", "wget", "which", "whoami",
+    "zip", "/quit",
 )
+
+_COMMON_SUBCOMMANDS: Dict[str, Tuple[str, ...]] = {
+    "git": (
+        "add", "branch", "checkout", "clone", "commit", "diff", "fetch",
+        "init", "log", "merge", "pull", "push", "rebase", "reset", "restore",
+        "revert", "rm", "show", "stash", "status", "switch", "tag",
+    ),
+    "pip": (
+        "check", "config", "freeze", "help", "install", "list", "show",
+        "uninstall", "wheel",
+    ),
+    "pip3": (
+        "check", "config", "freeze", "help", "install", "list", "show",
+        "uninstall", "wheel",
+    ),
+    "python": ("-c", "-m", "-V", "--version"),
+    "python3": ("-c", "-m", "-V", "--version"),
+    "npm": (
+        "audit", "ci", "init", "install", "list", "outdated", "publish",
+        "run", "start", "test", "uninstall", "update",
+    ),
+    "docker": (
+        "build", "compose", "exec", "images", "inspect", "logs", "ps", "pull",
+        "push", "rm", "rmi", "run", "start", "stop", "volume",
+    ),
+    "apt": (
+        "autoremove", "full-upgrade", "install", "list", "purge", "remove",
+        "search", "show", "update", "upgrade",
+    ),
+    "apt-get": (
+        "autoremove", "clean", "dist-upgrade", "install", "purge", "remove",
+        "update", "upgrade",
+    ),
+    "systemctl": (
+        "disable", "enable", "is-active", "reload", "restart", "start",
+        "status", "stop",
+    ),
+}
 
 
 def _collect_system_commands() -> List[str]:
@@ -473,11 +518,33 @@ def _create_watch_completer(cwd_getter, commands: Optional[List[str]] = None):
                     yield Completion(cmd, start_position=-len(stripped_left))
                 return
 
-            # Argument position: suggest files and folders relative to current cwd
+            # Argument position: suggest subcommands (when completing 2nd token)
+            # and files/folders relative to current cwd
             last_space = max(text.rfind(" "), text.rfind("\t"))
             token = text[last_space + 1 :]
             if token and token[0] in ('"', "'"):
                 token = token[1:]
+
+            parts = stripped_left.split()
+            ends_with_space = text[-1:] in (" ", "\t")
+            is_second_token = (len(parts) == 1 and ends_with_space) or (
+                len(parts) == 2 and not ends_with_space
+            )
+            sub_yielded = 0
+            if is_second_token and "/" not in token and "\\" not in token:
+                sub_candidates = _COMMON_SUBCOMMANDS.get(parts[0].lower(), ())
+                sub_needle = token.lower()
+                for sub in sub_candidates:
+                    if sub.lower().startswith(sub_needle):
+                        yield Completion(
+                            sub,
+                            start_position=-len(token),
+                            display=sub,
+                            display_meta="subcmd",
+                        )
+                        sub_yielded += 1
+                        if sub_yielded >= max_items:
+                            return
 
             sep = "/" if ("/" in token and "\\" not in token) else os.sep
             slash_idx = max(token.rfind("/"), token.rfind("\\"))
@@ -515,7 +582,10 @@ def _create_watch_completer(cwd_getter, commands: Optional[List[str]] = None):
             dirs.sort(key=str.lower)
             files.sort(key=str.lower)
             combined = [(d, True) for d in dirs] + [(f, False) for f in files]
-            for name, is_dir in combined[:max_items]:
+            remaining = max_items - sub_yielded
+            if remaining <= 0:
+                return
+            for name, is_dir in combined[:remaining]:
                 suffix = sep if is_dir else ""
                 display_name = name + suffix
                 yield Completion(
