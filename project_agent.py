@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from gui_control import handle_gui_request
@@ -71,6 +72,8 @@ PROJECT_AGENT_PROMPT = (
     "Rules:\n"
     "- Paths in operations MUST be relative to the project root (no '..' traversal).\n"
     "- For 'edit', provide the complete updated file content preserving existing code.\n"
+    "- Only include files in 'operations' that must be created, edited, or deleted.\n"
+    "- Keep generated code clean and concise so responses stay fast.\n"
     "- Only include 'delete' if the user explicitly asked to remove a file.\n"
     "- If the user only asks to explain code or answer a question, return \"operations\": [].\n"
     "- Follow the project's existing conventions and folder structure."
@@ -139,8 +142,8 @@ def _collect_all_code_files(project_dir: Path, max_files: int = 80) -> List[Path
 def collect_project_context(
     project_dir: Path,
     query: str,
-    max_files: int = 8,
-    max_total_chars: int = 16000,
+    max_files: int = 6,
+    max_total_chars: int = 10000,
 ) -> Tuple[List[str], str]:
     """Reads the most relevant project files so the AI understands existing code."""
     tree = inspect_project(project_dir)
@@ -165,8 +168,8 @@ def collect_project_context(
             content = fpath.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if len(content) > 4000:
-            content = content[:4000] + "\n... [truncated] ..."
+        if len(content) > 2800:
+            content = content[:2800] + "\n... [truncated] ..."
         rel = fpath.relative_to(project_dir).as_posix()
         chunks.append(f"### File: {rel}\n{content}")
         total_chars += len(content)
@@ -440,9 +443,18 @@ def handle_project_request(
         f"User request: {user_text}"
     )
 
-    raw, _ = provider_manager.generate(
-        prompt, [], silent=True, system_prompt=PROJECT_AGENT_PROMPT
+    _say("Planning changes...")
+    slow_timer = threading.Timer(
+        1.0, lambda: _say("Please wait, preparing your changes...")
     )
+    slow_timer.daemon = True
+    slow_timer.start()
+    try:
+        raw, _ = provider_manager.generate(
+            prompt, [], silent=True, system_prompt=PROJECT_AGENT_PROMPT
+        )
+    finally:
+        slow_timer.cancel()
     if not raw:
         return False, provider_manager.get_failure_summary()
 
