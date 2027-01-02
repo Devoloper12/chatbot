@@ -394,6 +394,170 @@ def watch_terminal(
     return _watch_terminal_subprocess(error_file, provider_manager)
 
 
+_COMMON_SHELL_COMMANDS: Tuple[str, ...] = (
+    "cat", "cd", "chat", "chmod", "chown", "clang", "clear", "cls", "copy", "cp",
+    "curl", "del", "df", "dir", "du", "echo", "exit", "find", "g++", "gcc",
+    "git", "grep", "history", "hostname", "kill", "ls", "make", "mkdir", "move",
+    "mv", "nano", "node", "npm", "pip", "pip3", "ps", "pwd", "python", "python3",
+    "rm", "rmdir", "scp", "ssh", "su", "sudo", "tar", "touch", "type", "unzip",
+    "vim", "wget", "whoami", "zip", "/quit",
+)
+
+
+def _collect_system_commands() -> List[str]:
+    """Collects available shell/PATH commands for live watch-mode autocomplete."""
+    seen: Dict[str, str] = {cmd.lower(): cmd for cmd in _COMMON_SHELL_COMMANDS}
+    path_env = os.environ.get("PATH", "")
+    is_windows = os.name == "nt"
+    win_exts = tuple(
+        ext.strip().lower()
+        for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
+        if ext.strip()
+    )
+
+    for raw_dir in path_env.split(os.pathsep):
+        if not raw_dir:
+            continue
+        try:
+            with os.scandir(raw_dir) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.is_file():
+                            continue
+                        name = entry.name
+                        if is_windows:
+                            lower_name = name.lower()
+                            for ext in win_exts:
+                                if lower_name.endswith(ext) and len(name) > len(ext):
+                                    cmd_name = name[: -len(ext)]
+                                    seen.setdefault(cmd_name.lower(), cmd_name)
+                                    break
+                        else:
+                            if os.access(entry.path, os.X_OK):
+                                seen.setdefault(name.lower(), name)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+
+    return sorted(seen.values(), key=lambda c: c.lower())
+
+
+def _create_watch_completer(cwd_getter, commands: Optional[List[str]] = None):
+    """Creates a prompt_toolkit Completer for local /watch commands and paths."""
+    from prompt_toolkit.completion import Completer, Completion
+
+    cmd_list = commands if commands is not None else _collect_system_commands()
+    max_items = 25
+
+    class _WatchCommandCompleter(Completer):
+        def get_completions(self, document, complete_event):
+            text = document.text_before_cursor
+            stripped_left = text.lstrip()
+            if not stripped_left:
+                return
+
+            # First token: suggest matching commands
+            if " " not in stripped_left and "\t" not in stripped_left:
+                needle = stripped_left.lower()
+                exact_case: List[str] = []
+                other_case: List[str] = []
+                for cmd in cmd_list:
+                    if cmd.lower().startswith(needle):
+                        if cmd.startswith(stripped_left):
+                            exact_case.append(cmd)
+                        else:
+                            other_case.append(cmd)
+                matches = (exact_case + other_case)[:max_items]
+                for cmd in matches:
+                    yield Completion(cmd, start_position=-len(stripped_left))
+                return
+
+            # Argument position: suggest files and folders relative to current cwd
+            last_space = max(text.rfind(" "), text.rfind("\t"))
+            token = text[last_space + 1 :]
+            if token and token[0] in ('"', "'"):
+                token = token[1:]
+
+            sep = "/" if ("/" in token and "\\" not in token) else os.sep
+            slash_idx = max(token.rfind("/"), token.rfind("\\"))
+            if slash_idx >= 0:
+                dir_part = token[: slash_idx + 1]
+                name_prefix = token[slash_idx + 1 :]
+                expanded_dir = Path(dir_part).expanduser()
+                search_dir = expanded_dir if expanded_dir.is_absolute() else (cwd_getter() / expanded_dir)
+            else:
+                name_prefix = token
+                search_dir = cwd_getter()
+
+            prefix_lower = name_prefix.lower()
+            show_hidden = name_prefix.startswith(".")
+            dirs: List[str] = []
+            files: List[str] = []
+            try:
+                with os.scandir(search_dir) as entries:
+                    for entry in entries:
+                        name = entry.name
+                        if not show_hidden and name.startswith("."):
+                            continue
+                        if not name.lower().startswith(prefix_lower):
+                            continue
+                        try:
+                            if entry.is_dir():
+                                dirs.append(name)
+                            else:
+                                files.append(name)
+                        except OSError:
+                            continue
+            except OSError:
+                return
+
+            dirs.sort(key=str.lower)
+            files.sort(key=str.lower)
+            combined = [(d, True) for d in dirs] + [(f, False) for f in files]
+            for name, is_dir in combined[:max_items]:
+                suffix = sep if is_dir else ""
+                display_name = name + suffix
+                yield Completion(
+                    display_name,
+                    start_position=-len(name_prefix),
+                    display=display_name,
+                    display_meta="dir" if is_dir else "file",
+                )
+
+    return _WatchCommandCompleter()
+
+
+def _build_watch_prompt_reader(cwd_getter):
+    """
+    Returns an interactive prompt reader for local /watch mode with live
+    command and file/folder autocomplete dropdown (RAM-only history).
+    Falls back cleanly to input() on non-TTY pipes or if prompt_toolkit is absent.
+    """
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            from prompt_toolkit import PromptSession
+            from prompt_toolkit.history import InMemoryHistory
+            from prompt_toolkit.styles import Style
+
+            mono_style = Style.from_dict({
+                "completion-menu": "bg:#262626 #e4e4e4",
+                "completion-menu.completion.current": "bg:#e4e4e4 #121212",
+                "completion-menu.meta.completion": "bg:#262626 #9e9e9e",
+                "completion-menu.meta.completion.current": "bg:#e4e4e4 #333333",
+            })
+            session = PromptSession(
+                history=InMemoryHistory(),
+                completer=_create_watch_completer(cwd_getter),
+                complete_while_typing=True,
+                style=mono_style,
+            )
+            return lambda prompt_text: session.prompt(prompt_text)
+        except Exception:
+            pass
+    return input
+
+
 def _watch_terminal_subprocess(
     error_file: Path,
     provider_manager: MultiProviderManager,
@@ -413,10 +577,11 @@ def _watch_terminal_subprocess(
 
     cwd = Path.cwd()
     prompt_suffix = "> " if os.name == "nt" else "$ "
+    read_watch_input = _build_watch_prompt_reader(lambda: cwd)
 
     while True:
         try:
-            cmd_line = input(f"{cwd}{prompt_suffix}").strip()
+            cmd_line = read_watch_input(f"{cwd}{prompt_suffix}").strip()
         except (KeyboardInterrupt, EOFError):
             print()
             return "quit"
