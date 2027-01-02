@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Application Metadata
 APP_NAME = "Terminal AI Chatbot"
-APP_VERSION = "5.9.3"
+APP_VERSION = "5.9.4"
 APP_SUBTITLE = "General-Purpose Terminal AI Assistant"
 
 
@@ -134,7 +134,7 @@ PROVIDER_DISPLAY_NAMES = {
 }
 
 # Model and URL Defaults
-DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 DEFAULT_OLLAMA_MODEL = "llama3"

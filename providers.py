@@ -129,30 +129,33 @@ class GroqProvider(BaseProvider):
         masked = self.api_key[:8] + "..." + self.api_key[-4:] if len(self.api_key) > 12 else "***"
         return f"{self.display_name} (Primary) - Configured [Key: {masked}, Model: {self.model}]"
 
-    def generate(self, messages: List[Dict[str, str]]) -> str:
+    def generate(self, messages: List[Dict[str, str]], json_mode: bool = False) -> str:
         self.refresh_config()
         if not self.api_key:
             raise RuntimeError("GROQ_API_KEY not configured.")
 
-        # Attempt with primary model, then auto-fallback models
+        # Prefer fast non-reasoning models first; fall back to smaller/instant models
         models_to_try = [self.model]
-        if "openai/gpt-oss-20b" not in models_to_try:
-            models_to_try.append("openai/gpt-oss-20b")
-        if "llama-3.3-70b-versatile" not in models_to_try:
-            models_to_try.append("llama-3.3-70b-versatile")
+        for fb in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-20b"):
+            if fb not in models_to_try:
+                models_to_try.append(fb)
 
+        temp = 0.2 if json_mode else 0.6
         last_error = None
         for current_model in models_to_try:
             try:
                 # 1. Use Groq SDK if available
                 if GROQ_SDK_AVAILABLE and self._groq_client:
-                    completion = self._groq_client.chat.completions.create(
-                        model=current_model,
-                        messages=messages,
-                        temperature=0.6,
-                        max_tokens=4096,
-                        timeout=20.0,
-                    )
+                    sdk_kwargs: Dict[str, object] = {
+                        "model": current_model,
+                        "messages": messages,
+                        "temperature": temp,
+                        "max_tokens": 4096,
+                        "timeout": 20.0,
+                    }
+                    if json_mode:
+                        sdk_kwargs["response_format"] = {"type": "json_object"}
+                    completion = self._groq_client.chat.completions.create(**sdk_kwargs)
                     content = completion.choices[0].message.content
                     if content:
                         return content.strip()
@@ -162,12 +165,14 @@ class GroqProvider(BaseProvider):
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json",
                 }
-                payload = {
+                payload: Dict[str, object] = {
                     "model": current_model,
                     "messages": messages,
-                    "temperature": 0.6,
+                    "temperature": temp,
                     "max_tokens": 4096,
                 }
+                if json_mode:
+                    payload["response_format"] = {"type": "json_object"}
                 try:
                     res = requests.post(
                         "https://api.groq.com/openai/v1/chat/completions",
@@ -470,6 +475,7 @@ class MultiProviderManager:
         conversation_history: List[Dict[str, str]],
         silent: bool = False,
         system_prompt: Optional[str] = None,
+        json_mode: bool = False,
     ) -> Tuple[Optional[str], Optional[str]]:
         """
         Generates a response using the current provider, with automatic fallback
@@ -513,7 +519,10 @@ class MultiProviderManager:
                 continue
 
             try:
-                content = provider.generate(messages)
+                if json_mode and provider_key == PROVIDER_GROQ:
+                    content = provider.generate(messages, json_mode=True)
+                else:
+                    content = provider.generate(messages)
                 if content:
                     if fallback_occurred and not silent:
                         print("Response received.")

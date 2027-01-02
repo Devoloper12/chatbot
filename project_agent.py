@@ -495,9 +495,18 @@ def handle_project_request(
     slow_timer.daemon = True
     slow_timer.start()
     try:
-        raw, _ = provider_manager.generate(
-            prompt, [], silent=True, system_prompt=PROJECT_AGENT_PROMPT
-        )
+        try:
+            raw, _ = provider_manager.generate(
+                prompt,
+                [],
+                silent=True,
+                system_prompt=PROJECT_AGENT_PROMPT,
+                json_mode=True,
+            )
+        except TypeError:
+            raw, _ = provider_manager.generate(
+                prompt, [], silent=True, system_prompt=PROJECT_AGENT_PROMPT
+            )
     finally:
         slow_timer.cancel()
     if not raw:
