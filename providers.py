@@ -438,6 +438,7 @@ class MultiProviderManager:
         }
         self.priority_order: List[str] = list(PROVIDERS_ORDER)
         self.current_provider_name: str = PROVIDER_GROQ
+        self.last_errors: Dict[str, str] = {}
 
         # If Groq is not configured, pick the first configured provider
         if not self.providers[PROVIDER_GROQ].is_configured():
@@ -499,6 +500,7 @@ class MultiProviderManager:
                 attempt_sequence.append(key)
 
         fallback_occurred = False
+        self.last_errors = {}
 
         for i, provider_key in enumerate(attempt_sequence):
             provider = self.providers[provider_key]
@@ -507,6 +509,7 @@ class MultiProviderManager:
 
             # If not configured (e.g. missing API key)
             if not provider.is_configured():
+                self.last_errors[provider_key] = "Missing API key"
                 if not fallback_occurred:
                     if not silent:
                         print(f"Trying provider: {provider.display_name}...")
@@ -533,7 +536,8 @@ class MultiProviderManager:
                 raise RuntimeError("Empty response received.")
 
             except Exception as err:
-                err_summary = str(err).strip().split("\n")[0][:45]
+                err_summary = str(err).strip().split("\n")[0][:120]
+                self.last_errors[provider_key] = err_summary
                 if not fallback_occurred:
                     if not silent:
                         print(f"Trying provider: {provider.display_name}...")
@@ -557,11 +561,19 @@ class MultiProviderManager:
         o_status = "Key Configured" if o.is_configured() else "Missing API key"
         l_status = "Online" if l.is_reachable() else "Offline (Not running on localhost:11434)"
 
+        g_err = self.last_errors.get(PROVIDER_GROQ, "")
+        o_err = self.last_errors.get(PROVIDER_OPENROUTER, "")
+        l_err = self.last_errors.get(PROVIDER_OLLAMA, "")
+
+        g_line = f"{g_status} ({g_err})" if g_err and g_err != "Missing API key" else g_status
+        o_line = f"{o_status} ({o_err})" if o_err and o_err != "Missing API key" else o_status
+        l_line = f"{l_status} ({l_err})" if l_err else l_status
+
         return (
             "Error: All AI providers failed.\n"
-            f"  - Groq (Primary):       {g_status}\n"
-            f"  - OpenRouter (Fallback): {o_status}\n"
-            f"  - Ollama (Local):       {l_status}\n\n"
+            f"  - Groq (Primary):       {g_line}\n"
+            f"  - OpenRouter (Fallback): {o_line}\n"
+            f"  - Ollama (Local):       {l_line}\n\n"
             "How to fix in 10 seconds:\n"
             "  1. Get a free Groq API key: https://console.groq.com/keys\n"
             "  2. In this chat, type:\n"
