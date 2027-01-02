@@ -374,11 +374,20 @@ def handle_project_request(
             print()
             return False
 
-    # Direct shortcut: open project in VS Code
+    # Open in VS Code if mentioned; only return early when opening VS Code is the entire request
     if "vs code" in lower or "vscode" in lower:
         _say("Opening VS Code...")
-        ok, msg = open_in_vscode(project_dir)
-        return ok, msg
+        vs_ok, vs_msg = open_in_vscode(project_dir)
+        has_extra_task = bool(
+            re.search(
+                r"\b(and|then|add|create|make|build|write|edit|update|modify|fix|debug|delete|remove|explain|test|refactor|implement|generate)\b",
+                lower,
+            )
+        )
+        if not has_extra_task:
+            return vs_ok, vs_msg
+        if not vs_ok:
+            _say(vs_msg)
 
     # Direct shortcut: run tests / check errors
     if re.search(r"\b(run\s+tests?|test\s+(?:my\s+)?project|check\s+errors?)\b", lower):
