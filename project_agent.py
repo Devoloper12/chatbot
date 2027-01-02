@@ -466,21 +466,18 @@ def handle_project_request(
     if not operations:
         return True, explanation or summary or "No file changes needed."
 
-    # 2. Show unified diff preview before applying any change
-    preview = build_diff_preview(project_dir, operations)
-    if preview:
-        print("\nDiff preview:\n" + ("-" * 56) + f"\n{preview}\n" + ("-" * 56))
+    # Only ask confirmation when deleting files; otherwise apply directly with no preview
+    delete_paths = [
+        str(op.get("path") or "").strip()
+        for op in operations
+        if str(op.get("action") or "").lower() == "delete"
+    ]
+    if delete_paths:
+        target_list = ", ".join(delete_paths)
+        if not _confirm(f"Delete file(s): {target_list}?"):
+            return True, "Changes cancelled. No files were modified."
 
-    has_delete = any(str(op.get("action") or "").lower() == "delete" for op in operations)
-    prompt_msg = (
-        "Apply these changes (includes file deletion)?"
-        if has_delete
-        else "Apply these changes?"
-    )
-    if not _confirm(prompt_msg):
-        return True, "Changes cancelled. No files were modified."
-
-    # 3. Apply approved operations
+    # Apply operations
     applied, errors = apply_operations(project_dir, operations, _say)
 
     parts: List[str] = []

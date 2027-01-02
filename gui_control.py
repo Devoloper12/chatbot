@@ -268,10 +268,6 @@ def handle_gui_request(
     if summary:
         _say(summary)
 
-    print("\n" + format_action_plan(actions))
-    if not _confirm("Execute these mouse/keyboard actions?"):
-        return True, "GUI actions cancelled."
-
     if not has_pyautogui():
         return (
             False,
