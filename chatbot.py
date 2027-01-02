@@ -1232,7 +1232,6 @@ def _run_project_agent_flow(
     print("Describe what to build, edit, fix, test, or do in VS Code (type 'back' to return).")
     print("Safety: move mouse to top-left corner anytime to abort GUI actions.\n")
 
-    vscode_opened = False
     while True:
         try:
             request = input("Project> ").strip()
@@ -1247,17 +1246,13 @@ def _run_project_agent_flow(
         if request.lower() in ("/quit", "quit"):
             return False
 
-        if not vscode_opened:
-            lower_req = request.lower()
-            if "vs code" in lower_req or "vscode" in lower_req:
-                vscode_opened = True
+        lower_req = request.lower()
+        if "vs code" not in lower_req and "vscode" not in lower_req:
+            vs_ok, vs_msg = open_in_vscode(project_dir)
+            if vs_ok:
+                print("\nAI: Opening VS Code...")
             else:
-                vs_ok, vs_msg = open_in_vscode(project_dir)
-                if vs_ok:
-                    print("\nAI: Opening VS Code...")
-                    vscode_opened = True
-                else:
-                    print(f"\nNote: {vs_msg}")
+                print(f"\nNote: {vs_msg}")
 
         _, reply = handle_project_request(request, project_dir, provider_manager)
         if reply:
