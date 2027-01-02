@@ -295,17 +295,71 @@ def build_diff_preview(
     return "\n\n".join(sections)
 
 
+def _copy_to_clipboard(text: str) -> bool:
+    """Copies exact UTF-8 text to the OS clipboard using built-in tools (no extra deps)."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "$input | Set-Clipboard",
+                ],
+                input=text,
+                text=True,
+                encoding="utf-8",
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+            return True
+        except Exception:
+            return False
+
+    if sys.platform == "darwin":
+        try:
+            subprocess.run(
+                ["pbcopy"],
+                input=text.encode("utf-8"),
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+            return True
+        except Exception:
+            return False
+
+    for cmd in (["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"], ["wl-copy"]):
+        if shutil.which(cmd[0]):
+            try:
+                subprocess.run(
+                    cmd,
+                    input=text.encode("utf-8"),
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                )
+                return True
+            except Exception:
+                continue
+    return False
+
+
 def _visually_code_in_vscode(
     file_entries: List[Tuple[str, Path, str]],
     announce_fn: Callable[[str], None],
 ) -> None:
     """
-    Behaves like a human developer inside VS Code using pyautogui:
-    1. Smoothly moves the mouse into the VS Code editor and clicks to focus.
-    2. For each changed file (up to 4): opens it via Quick Open (Ctrl+P / Cmd+P),
-       selects existing content, types code line-by-line visibly, and saves (Ctrl+S).
-    3. Ensures the exact clean content is persisted to disk after typing so VS Code
-       auto-indent / auto-close never corrupts the file.
+    Visibly updates files inside VS Code without ever corrupting indentation,
+    truncating lines, or writing into the wrong tab:
+    1. Smoothly moves the mouse into VS Code and clicks to focus.
+    2. Opens each exact file path with `code -r <path>` (guaranteed right tab).
+    3. Replaces editor content cleanly using clipboard paste (Ctrl+V / Cmd+V)
+       and saves (Ctrl+S), preserving exact formatting and Unicode characters.
     """
     if not file_entries:
         return
@@ -320,45 +374,49 @@ def _visually_code_in_vscode(
         return
 
     pyautogui.FAILSAFE = True
-    pyautogui.PAUSE = 0.05
+    pyautogui.PAUSE = 0.08
     mod_key = "command" if sys.platform == "darwin" else "ctrl"
+    code_bin = shutil.which("code") or shutil.which("code.cmd")
 
     try:
         width, height = pyautogui.size()
-        # Focus VS Code editor area smoothly
         announce_fn("Focusing VS Code...")
         pyautogui.moveTo(width // 2, height // 2, duration=0.35)
         pyautogui.click()
-        time.sleep(0.25)
+        time.sleep(0.2)
 
-        for rel_path, target_path, final_content in file_entries[:4]:
+        for rel_path, target_path, final_content in file_entries[:5]:
             announce_fn(f"Opening {rel_path} in VS Code...")
-            pyautogui.hotkey(mod_key, "p")
-            time.sleep(0.25)
-            pyautogui.write(rel_path, interval=0.025)
-            pyautogui.press("enter")
-            time.sleep(0.35)
-
-            # Type visibly like a developer (cap lines/chars so large files stay snappy)
-            announce_fn(f"Typing {rel_path}...")
-            pyautogui.hotkey(mod_key, "a")
-            pyautogui.press("backspace")
-
-            preview_lines = final_content.splitlines()[:35]
-            for line in preview_lines:
-                safe_line = line.encode("ascii", errors="ignore").decode("ascii")
-                if safe_line:
-                    pyautogui.write(safe_line[:120], interval=0.006)
+            if code_bin:
+                # Open the exact file in the existing VS Code window (no Quick Open race)
+                subprocess.Popen(
+                    [code_bin, "-r", str(target_path)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                time.sleep(0.65)
+            else:
+                pyautogui.hotkey(mod_key, "p")
+                time.sleep(0.35)
+                pyautogui.write(rel_path, interval=0.025)
                 pyautogui.press("enter")
+                time.sleep(0.6)
 
-            # Write exact clean content to disk so auto-close/auto-indent never breaks code
+            if _copy_to_clipboard(final_content):
+                announce_fn(f"Updating {rel_path} in VS Code...")
+                pyautogui.hotkey(mod_key, "a")
+                time.sleep(0.08)
+                pyautogui.press("backspace")
+                time.sleep(0.08)
+                pyautogui.hotkey(mod_key, "v")
+                time.sleep(0.15)
+                pyautogui.hotkey(mod_key, "s")
+                time.sleep(0.2)
+            # Always keep the exact clean content on disk as well
             try:
                 target_path.write_text(final_content, encoding="utf-8")
             except OSError:
                 pass
-
-            pyautogui.hotkey(mod_key, "s")
-            time.sleep(0.2)
             pyautogui.scroll(-2)
             time.sleep(0.15)
     except pyautogui.FailSafeException:
