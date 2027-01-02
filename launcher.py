@@ -201,6 +201,22 @@ def show_watch_suggestions_menu(
     return None
 
 
+def show_pc_health_menu(app_name: str, app_version: str) -> Optional[str]:
+    """Shows the PC Health submenu (summary or Resource Usage Analyzer)."""
+    items: List[MenuItem] = [
+        ("summary", "PC Health summary", "Inspect OS, CPU, RAM, disk, uptime, and battery status"),
+        ("analyzer", "Resource Usage Analyzer", "Inspect top RAM & CPU processes and usage insights"),
+        ("back", "Back", "Return to main menu"),
+    ]
+    header = f"{app_name} {app_version} — PC Health"
+    return _run_menu(
+        header,
+        items,
+        footer="↑/↓ navigate • enter select • esc back",
+        allow_configure_key=False,
+    )
+
+
 def show_configure_menu(
     app_name: str,
     app_version: str,

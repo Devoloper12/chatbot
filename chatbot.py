@@ -47,11 +47,12 @@ from database import ChatDatabase
 from launcher import (
     show_configure_menu,
     show_main_menu,
+    show_pc_health_menu,
     show_provider_select_menu,
     show_watch_mode_menu,
     show_watch_suggestions_menu,
 )
-from pc_health import get_pc_health_report
+from pc_health import get_pc_health_report, get_resource_usage_report
 from text_formatter import format_response
 from providers import MultiProviderManager, reload_env_vars
 from watcher import (
@@ -1135,6 +1136,27 @@ def _start_watch_flow(
     )
 
 
+def _run_pc_health_flow() -> bool:
+    """
+    Runs the PC Health submenu:
+    - PC Health summary (OS, CPU, RAM, disk, uptime, battery)
+    - Resource Usage Analyzer (top RAM/CPU processes & insights)
+    Returns False if the user interrupted with Ctrl+C/EOF, True otherwise.
+    """
+    while True:
+        choice = show_pc_health_menu(APP_NAME, APP_VERSION)
+        if choice in (None, "back"):
+            return True
+        if choice == "summary":
+            print(f"\n{get_pc_health_report()}\n")
+        elif choice == "analyzer":
+            print(f"\n{get_resource_usage_report()}\n")
+        try:
+            input("Press Enter to return to PC Health menu...")
+        except (KeyboardInterrupt, EOFError):
+            return False
+
+
 def _run_interactive_launcher(
     provider_manager: MultiProviderManager,
     history: List[Dict[str, str]],
@@ -1177,10 +1199,7 @@ def _run_interactive_launcher(
                 return False
             continue
         if action == "health":
-            print(f"\n{get_pc_health_report()}\n")
-            try:
-                input("Press Enter to return to menu...")
-            except (KeyboardInterrupt, EOFError):
+            if not _run_pc_health_flow():
                 return False
             continue
 
@@ -1194,8 +1213,11 @@ def main():
     if "--health" in args:
         print(get_pc_health_report())
         return
+    if "--analyze" in args or "--health-analyze" in args:
+        print(get_resource_usage_report())
+        return
     if "--help" in args or "-h" in args:
-        print("Usage: chatbot [-c|--code <prompt>] [-s|--shell <prompt>] [--save] [--health]")
+        print("Usage: chatbot [-c|--code <prompt>] [-s|--shell <prompt>] [--save] [--health] [--analyze]")
         print("               [--file <input.txt> [output.txt]] [--watch <errors.txt>] [--version] [--help]\n")
         print("Modes:")
         print("  -c, --code <prompt>    Output raw code only (safe for > file.c)")
@@ -1510,8 +1532,16 @@ def main():
                     handle_summarize_conversation(provider_manager, history, extra_text=extra)
                     continue
 
-                if cmd in ("/health", "/pchealth"):
-                    print(f"\n{get_pc_health_report()}\n")
+                if cmd in ("/health", "/pchealth") or cmd.startswith("/health "):
+                    sub_arg = user_input.split(maxsplit=1)[1].strip().lower() if " " in user_input else ""
+                    if sub_arg in ("analyze", "analyzer", "resources", "usage", "top"):
+                        print(f"\n{get_resource_usage_report()}\n")
+                    else:
+                        print(f"\n{get_pc_health_report()}\n")
+                    continue
+
+                if cmd in ("/analyze", "/resources"):
+                    print(f"\n{get_resource_usage_report()}\n")
                     continue
 
                 if cmd == "/file" or cmd.startswith("/file "):

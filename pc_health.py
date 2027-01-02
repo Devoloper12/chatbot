@@ -8,6 +8,7 @@ Works on Windows, Linux, and macOS with zero required extra packages.
 =============================================================================
 """
 
+import json
 import os
 from pathlib import Path
 import platform
@@ -431,3 +432,185 @@ def format_pc_health_report(data: Dict[str, Any]) -> str:
 def get_pc_health_report() -> str:
     """Collects current system metrics and returns the formatted report."""
     return format_pc_health_report(collect_pc_health())
+
+
+def _get_top_processes(limit: int = 8) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Collects running processes using built-in OS tools and returns
+    (top_by_ram, top_by_cpu). Safe and dependency-free across OSes.
+    """
+    procs: List[Dict[str, Any]] = []
+    if os.name == "nt":
+        ps_cmd = (
+            "Get-Process | Select-Object Id,ProcessName,WorkingSet64,CPU "
+            "| ConvertTo-Json -Compress"
+        )
+        try:
+            out = subprocess.check_output(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=6,
+            ).strip()
+            if out:
+                raw_items = json.loads(out)
+                if isinstance(raw_items, dict):
+                    raw_items = [raw_items]
+                for item in raw_items:
+                    name = str(item.get("ProcessName") or "unknown")
+                    pid = int(item.get("Id") or 0)
+                    mem_b = float(item.get("WorkingSet64") or 0.0)
+                    cpu_val = item.get("CPU")
+                    cpu_num = float(cpu_val) if cpu_val is not None else 0.0
+                    procs.append({
+                        "pid": pid,
+                        "name": name,
+                        "ram_bytes": mem_b,
+                        "cpu_value": cpu_num,
+                        "cpu_is_percent": False,
+                    })
+        except Exception:
+            return [], []
+    else:
+        cmd = (
+            ["ps", "-axo", "pid,comm,pcpu,rss"]
+            if sys.platform == "darwin"
+            else ["ps", "-eo", "pid,comm,pcpu,rss", "--no-headers"]
+        )
+        try:
+            out = subprocess.check_output(
+                cmd, text=True, stderr=subprocess.DEVNULL, timeout=5
+            )
+            lines = out.splitlines()
+            if sys.platform == "darwin" and lines:
+                lines = lines[1:]
+            for line in lines:
+                parts = line.split(None, 3)
+                if len(parts) < 4:
+                    continue
+                try:
+                    pid = int(parts[0])
+                    name = os.path.basename(parts[1])
+                    cpu_pct = float(parts[2])
+                    rss_bytes = float(parts[3]) * 1024.0
+                except ValueError:
+                    continue
+                procs.append({
+                    "pid": pid,
+                    "name": name,
+                    "ram_bytes": rss_bytes,
+                    "cpu_value": cpu_pct,
+                    "cpu_is_percent": True,
+                })
+        except Exception:
+            return [], []
+
+    top_ram = sorted(procs, key=lambda p: p["ram_bytes"], reverse=True)[:limit]
+    top_cpu = sorted(procs, key=lambda p: p["cpu_value"], reverse=True)[:limit]
+    return top_ram, top_cpu
+
+
+def _fmt_cpu_metric(proc: Dict[str, Any]) -> str:
+    val = float(proc.get("cpu_value") or 0.0)
+    if proc.get("cpu_is_percent"):
+        return f"{val:.1f}%"
+    if val >= 3600.0:
+        return f"{val / 3600.0:.1f}h"
+    if val >= 60.0:
+        return f"{val / 60.0:.1f}m"
+    return f"{val:.1f}s"
+
+
+def analyze_resource_usage(limit: int = 8) -> Dict[str, Any]:
+    """Collects system snapshot, top RAM/CPU processes, and usage insights."""
+    health = collect_pc_health()
+    top_ram, top_cpu = _get_top_processes(limit=limit)
+    insights: List[str] = []
+
+    mem = health.get("memory")
+    total_ram = float(mem["total"]) if mem and mem.get("total", 0) > 0 else 0.0
+    if top_ram and total_ram > 0:
+        lead = top_ram[0]
+        lead_pct = lead["ram_bytes"] / total_ram * 100.0
+        insights.append(
+            f"Top RAM process: {lead['name']} (PID {lead['pid']}) using "
+            f"{_fmt_bytes(lead['ram_bytes'])} ({lead_pct:.1f}% of RAM)."
+        )
+
+    for w in health.get("warnings") or []:
+        insights.append(w)
+
+    if not insights:
+        insights.append("Resource usage looks balanced.")
+
+    return {
+        "health": health,
+        "top_ram": top_ram,
+        "top_cpu": top_cpu,
+        "insights": insights,
+    }
+
+
+def format_resource_usage_report(data: Dict[str, Any]) -> str:
+    """Formats the Resource Usage Analyzer output as clean monochrome text."""
+    health = data.get("health") or {}
+    mem = health.get("memory")
+    cpu_pct = health.get("cpu_percent")
+    cpu_str = f"{cpu_pct:.1f}%" if cpu_pct is not None else "n/a"
+    ram_str = (
+        f"{_fmt_bytes(mem['used'])} / {_fmt_bytes(mem['total'])} ({mem['percent']:.1f}%)"
+        if mem
+        else "n/a"
+    )
+    total_ram = float(mem["total"]) if mem and mem.get("total", 0) > 0 else 0.0
+
+    lines: List[str] = [
+        "Resource Usage Analyzer",
+        "-" * 56,
+        f"Status   : {health.get('status', 'OK')}   |   CPU: {cpu_str}   |   RAM: {ram_str}",
+        "",
+        "Top Memory Consumers",
+        f"{'PID':>7}  {'Process':<26} {'RAM':>10} {'% RAM':>8}",
+        "-" * 56,
+    ]
+
+    top_ram = data.get("top_ram") or []
+    if top_ram:
+        for proc in top_ram:
+            pct_str = f"{proc['ram_bytes'] / total_ram * 100.0:.1f}%" if total_ram > 0 else "n/a"
+            name = str(proc["name"])[:26]
+            lines.append(
+                f"{proc['pid']:>7}  {name:<26} {_fmt_bytes(proc['ram_bytes']):>10} {pct_str:>8}"
+            )
+    else:
+        lines.append("  Process data unavailable.")
+
+    top_cpu = data.get("top_cpu") or []
+    cpu_col = "CPU %" if (top_cpu and top_cpu[0].get("cpu_is_percent")) else "CPU Time"
+    lines.extend([
+        "",
+        "Top CPU Consumers",
+        f"{'PID':>7}  {'Process':<26} {cpu_col:>10} {'RAM':>10}",
+        "-" * 56,
+    ])
+    if top_cpu:
+        for proc in top_cpu:
+            name = str(proc["name"])[:26]
+            lines.append(
+                f"{proc['pid']:>7}  {name:<26} {_fmt_cpu_metric(proc):>10} {_fmt_bytes(proc['ram_bytes']):>10}"
+            )
+    else:
+        lines.append("  Process data unavailable.")
+
+    insights = data.get("insights") or []
+    if insights:
+        lines.extend(["", "Insights:"])
+        for note in insights:
+            lines.append(f"  - {note}")
+
+    return "\n".join(lines)
+
+
+def get_resource_usage_report(limit: int = 8) -> str:
+    """Runs Resource Usage Analyzer and returns the formatted report."""
+    return format_resource_usage_report(analyze_resource_usage(limit=limit))
