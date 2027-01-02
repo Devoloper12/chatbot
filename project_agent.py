@@ -295,15 +295,19 @@ def build_diff_preview(
     return "\n\n".join(sections)
 
 
-def _visually_open_files_in_vscode(
-    rel_paths: List[str],
+def _visually_code_in_vscode(
+    file_entries: List[Tuple[str, Path, str]],
     announce_fn: Callable[[str], None],
 ) -> None:
     """
-    Visibly moves the mouse into VS Code, opens each changed file via Quick Open
-    (Ctrl+P / Cmd+P), and scrolls briefly so the user can watch the changes live.
+    Behaves like a human developer inside VS Code using pyautogui:
+    1. Smoothly moves the mouse into the VS Code editor and clicks to focus.
+    2. For each changed file (up to 4): opens it via Quick Open (Ctrl+P / Cmd+P),
+       selects existing content, types code line-by-line visibly, and saves (Ctrl+S).
+    3. Ensures the exact clean content is persisted to disk after typing so VS Code
+       auto-indent / auto-close never corrupts the file.
     """
-    if not rel_paths:
+    if not file_entries:
         return
     if os.name != "nt" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         return
@@ -316,28 +320,49 @@ def _visually_open_files_in_vscode(
         return
 
     pyautogui.FAILSAFE = True
-    pyautogui.PAUSE = 0.08
+    pyautogui.PAUSE = 0.05
     mod_key = "command" if sys.platform == "darwin" else "ctrl"
 
     try:
         width, height = pyautogui.size()
-        # Move smoothly into the editor area and focus VS Code
+        # Focus VS Code editor area smoothly
         announce_fn("Focusing VS Code...")
         pyautogui.moveTo(width // 2, height // 2, duration=0.35)
         pyautogui.click()
-        time.sleep(0.2)
+        time.sleep(0.25)
 
-        for rel_path in rel_paths[:5]:
+        for rel_path, target_path, final_content in file_entries[:4]:
             announce_fn(f"Opening {rel_path} in VS Code...")
             pyautogui.hotkey(mod_key, "p")
             time.sleep(0.25)
-            pyautogui.write(rel_path, interval=0.03)
+            pyautogui.write(rel_path, interval=0.025)
             pyautogui.press("enter")
-            time.sleep(0.4)
-            pyautogui.scroll(-3)
+            time.sleep(0.35)
+
+            # Type visibly like a developer (cap lines/chars so large files stay snappy)
+            announce_fn(f"Typing {rel_path}...")
+            pyautogui.hotkey(mod_key, "a")
+            pyautogui.press("backspace")
+
+            preview_lines = final_content.splitlines()[:35]
+            for line in preview_lines:
+                safe_line = line.encode("ascii", errors="ignore").decode("ascii")
+                if safe_line:
+                    pyautogui.write(safe_line[:120], interval=0.006)
+                pyautogui.press("enter")
+
+            # Write exact clean content to disk so auto-close/auto-indent never breaks code
+            try:
+                target_path.write_text(final_content, encoding="utf-8")
+            except OSError:
+                pass
+
+            pyautogui.hotkey(mod_key, "s")
+            time.sleep(0.2)
+            pyautogui.scroll(-2)
             time.sleep(0.15)
     except pyautogui.FailSafeException:
-        announce_fn("GUI preview stopped (mouse moved to top-left corner).")
+        announce_fn("Live coding stopped (mouse moved to top-left corner).")
     except Exception:
         pass
 
@@ -346,11 +371,11 @@ def apply_operations(
     project_dir: Path,
     operations: List[Dict[str, Any]],
     announce_fn: Callable[[str], None],
-) -> Tuple[int, List[str], List[str]]:
+) -> Tuple[int, List[str], List[Tuple[str, Path, str]]]:
     """Applies approved create/edit/delete operations with live status lines."""
     applied = 0
     errors: List[str] = []
-    touched_files: List[str] = []
+    touched_files: List[Tuple[str, Path, str]] = []
 
     for op in operations:
         action = str(op.get("action") or "").lower()
@@ -362,17 +387,19 @@ def apply_operations(
 
         try:
             if action == "create":
+                content = str(op.get("content") or "")
                 announce_fn(f"Creating {rel_path}...")
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(str(op.get("content") or ""), encoding="utf-8")
+                target.write_text(content, encoding="utf-8")
                 applied += 1
-                touched_files.append(rel_path)
+                touched_files.append((rel_path, target, content))
             elif action == "edit":
+                content = str(op.get("content") or "")
                 announce_fn(f"Updating {rel_path}...")
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(str(op.get("content") or ""), encoding="utf-8")
+                target.write_text(content, encoding="utf-8")
                 applied += 1
-                touched_files.append(rel_path)
+                touched_files.append((rel_path, target, content))
             elif action == "delete":
                 if not target.exists():
                     continue
@@ -599,9 +626,9 @@ def handle_project_request(
     # Apply operations
     applied, errors, touched_files = apply_operations(project_dir, operations, _say)
 
-    # Visually focus VS Code and open modified/created files using mouse & keyboard
+    # Visually focus VS Code, open changed files, type code live, and save
     if touched_files and sys.stdin.isatty():
-        _visually_open_files_in_vscode(touched_files, _say)
+        _visually_code_in_vscode(touched_files, _say)
 
     parts: List[str] = []
     if applied:
