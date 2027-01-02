@@ -337,18 +337,63 @@ def apply_operations(
     return applied, errors
 
 
+def _repair_json_text(text: str) -> str:
+    """Repairs common LLM JSON mistakes (trailing commas, missing '}' before ']')."""
+    # Remove trailing commas before closing '}' or ']'
+    repaired = re.sub(r",\s*([}\]])", r"\1", text)
+    # Fix missing '}' for an object inside an array right before ']' (common LLM slip)
+    repaired = re.sub(r'("\s*)\n(\s*\])', r'\1\n}\n\2', repaired)
+    # Balance unclosed '{' or '[' in reverse order if needed
+    stack: List[str] = []
+    in_str = False
+    escape = False
+    for ch in repaired:
+        if escape:
+            escape = False
+            continue
+        if ch == "\\" and in_str:
+            escape = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if ch == "{":
+            stack.append("}")
+        elif ch == "[":
+            stack.append("]")
+        elif ch in ("}", "]"):
+            if stack and stack[-1] == ch:
+                stack.pop()
+    if stack:
+        repaired += "".join(reversed(stack))
+    return repaired
+
+
 def _extract_json_obj(raw: str) -> Optional[Dict[str, Any]]:
     text = raw.strip()
     # Strip optional markdown fences around JSON
-    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL | re.IGNORECASE)
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL | re.IGNORECASE)
     if fence:
         text = fence.group(1)
     else:
         brace = re.search(r"\{.*\}", text, re.DOTALL)
         if brace:
             text = brace.group(0)
+
+    for candidate in (text, _repair_json_text(text)):
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+
+    # Last-resort repair: insert '}' right before the final ']' of operations
+    fixed = re.sub(r'("\s*)\]\s*}\s*$', r'\1}\n  ]\n}', _repair_json_text(text))
     try:
-        parsed = json.loads(text)
+        parsed = json.loads(fixed)
         return parsed if isinstance(parsed, dict) else None
     except json.JSONDecodeError:
         return None
@@ -460,7 +505,9 @@ def handle_project_request(
 
     plan = _extract_json_obj(raw)
     if not plan:
-        # Fallback: treat raw response as explanation/answer
+        if '"operations"' in raw:
+            return False, "The AI returned incomplete JSON. Please try again with a shorter request."
+        # Fallback: treat plain-text response as explanation/answer
         return True, raw.strip()
 
     summary = str(plan.get("summary") or "").strip()

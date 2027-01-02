@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "terminal-ai-chatbot"
-version = "5.9.2"
+version = "5.9.3"
 description = "Interactive multi-provider terminal AI chatbot with Groq, OpenRouter, auto-clear memory, file solver, and silent SSH error watching"
 readme = "README.md"
 license = "MIT"
