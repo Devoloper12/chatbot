@@ -17,6 +17,7 @@ MAIN_MENU_ITEMS: List[MenuItem] = [
     ("file", "Solve a text file", "Read question(s) from a .txt file and write the solution"),
     ("watch", "Watch terminal errors", "Show AI fixes in the terminal or log silently to a .txt file"),
     ("health", "PC Health check", "Inspect CPU, RAM, disk, uptime, and battery status"),
+    ("files", "File system control", "Create, move, copy, search, read files, and organize Downloads"),
     ("configure", "Configure provider & key", "Switch Groq / OpenRouter / Ollama, model, or API key"),
 ]
 
@@ -209,6 +210,29 @@ def show_pc_health_menu(app_name: str, app_version: str) -> Optional[str]:
         ("back", "Back", "Return to main menu"),
     ]
     header = f"{app_name} {app_version} — PC Health"
+    return _run_menu(
+        header,
+        items,
+        footer="↑/↓ navigate • enter select • esc back",
+        allow_configure_key=False,
+    )
+
+
+def show_file_manager_menu(app_name: str, app_version: str) -> Optional[str]:
+    """Shows the File System Control submenu."""
+    items: List[MenuItem] = [
+        ("create_file", "Create a file", "Create a new file with optional initial content"),
+        ("create_folder", "Create a folder", "Create a new folder (and parent folders if needed)"),
+        ("rename", "Rename file or folder", "Rename an existing file or directory"),
+        ("delete", "Delete file or folder", "Delete a file or folder (asks confirmation first)"),
+        ("move", "Move file or folder", "Move a file or folder to another location"),
+        ("copy", "Copy file or folder", "Copy a file or folder to another location"),
+        ("search", "Search for files", "Find files by name or pattern (e.g. *.py)"),
+        ("read", "Read TXT / PDF / code file", "Display text from TXT, code, or PDF files"),
+        ("organize", "Organize Downloads", "Sort top-level Downloads files into category folders"),
+        ("back", "Back", "Return to main menu"),
+    ]
+    header = f"{app_name} {app_version} — File System Control"
     return _run_menu(
         header,
         items,

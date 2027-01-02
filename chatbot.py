@@ -44,8 +44,23 @@ from config import (
     save_api_key_to_env,
 )
 from database import ChatDatabase
+from file_manager import (
+    copy_entry,
+    create_file as fs_create_file,
+    create_folder as fs_create_folder,
+    delete_entry,
+    move_entry,
+    organize_downloads,
+    plan_organize_downloads,
+    read_any_file,
+    rename_entry,
+    resolve_path as fs_resolve_path,
+    search_files,
+    try_handle_fs_request,
+)
 from launcher import (
     show_configure_menu,
+    show_file_manager_menu,
     show_main_menu,
     show_pc_health_menu,
     show_provider_select_menu,
@@ -89,6 +104,7 @@ SLASH_COMMANDS_INFO: List[Tuple[str, str]] = [
     ("/file", "Solve question(s) in a .txt file"),
     ("/watch", "Silent watched terminal mode"),
     ("/health", "Check PC health (CPU, RAM, disk, battery)"),
+    ("/fs", "Manage files, folders, PDFs, and Downloads"),
     ("/clear", "Clear current chat history"),
     ("/help", "Show help message"),
     ("/exit", "Enter watched mode or exit"),
@@ -1157,6 +1173,105 @@ def _run_pc_health_flow() -> bool:
             return False
 
 
+def _run_file_manager_flow() -> bool:
+    """
+    Runs the interactive File System Control submenu.
+    Returns False if interrupted with Ctrl+C/EOF, True otherwise.
+    """
+    while True:
+        choice = show_file_manager_menu(APP_NAME, APP_VERSION)
+        if choice in (None, "back"):
+            return True
+        try:
+            if choice == "create_file":
+                path = input("New file path: ").strip()
+                if path:
+                    content = input("Initial content (optional, Enter for empty): ")
+                    _, msg = fs_create_file(path, content)
+                    print(f"\n{msg}\n")
+            elif choice == "create_folder":
+                path = input("New folder path: ").strip()
+                if path:
+                    _, msg = fs_create_folder(path)
+                    print(f"\n{msg}\n")
+            elif choice == "rename":
+                src = input("Current file/folder path: ").strip()
+                new_name = input("New name (or full path): ").strip()
+                if src and new_name:
+                    _, msg = rename_entry(src, new_name)
+                    print(f"\n{msg}\n")
+            elif choice == "delete":
+                path = input("File/folder path to delete: ").strip()
+                if path:
+                    target = fs_resolve_path(path)
+                    if not target.exists():
+                        print(f"\nNot found: {target}\n")
+                    else:
+                        ans = input(f"Delete '{target}'? [y/N]: ").strip().lower()
+                        if ans in ("y", "yes"):
+                            _, msg = delete_entry(str(target))
+                            print(f"\n{msg}\n")
+                        else:
+                            print("\nDelete cancelled.\n")
+            elif choice == "move":
+                src = input("Source file/folder path: ").strip()
+                dst = input("Destination path/folder: ").strip()
+                if src and dst:
+                    _, msg = move_entry(src, dst)
+                    print(f"\n{msg}\n")
+            elif choice == "copy":
+                src = input("Source file/folder path: ").strip()
+                dst = input("Destination path/folder: ").strip()
+                if src and dst:
+                    _, msg = copy_entry(src, dst)
+                    print(f"\n{msg}\n")
+            elif choice == "search":
+                query = input("Search name or pattern (e.g. *.py): ").strip()
+                root = input("Search folder (Enter for current directory): ").strip() or None
+                if query:
+                    found = search_files(query, raw_root=root)
+                    if not found:
+                        print(f"\nNo files found matching '{query}'.\n")
+                    else:
+                        print(f"\nFound {len(found)} match(es):")
+                        for p in found:
+                            print(f"  - {p}")
+                        print()
+            elif choice == "read":
+                path = input("Path to TXT, PDF, or code file: ").strip()
+                if path:
+                    ok, content = read_any_file(path)
+                    if ok:
+                        print(f"\nContents of {fs_resolve_path(path)}:\n" + ("-" * 44) + f"\n{content}\n")
+                    else:
+                        print(f"\n{content}\n")
+            elif choice == "organize":
+                raw_dir = input("Downloads folder (Enter for default Downloads): ").strip() or None
+                target_dir, plan = plan_organize_downloads(raw_dir)
+                if target_dir is None or not target_dir.exists():
+                    print(f"\nDownloads folder not found: {target_dir}\n")
+                elif not plan:
+                    print(f"\nNo files to organize in: {target_dir}\n")
+                else:
+                    counts: Dict[str, int] = {}
+                    for _, _, cat in plan:
+                        counts[cat] = counts.get(cat, 0) + 1
+                    print(f"\nPlanned moves in {target_dir} ({len(plan)} file(s)):")
+                    for cat, cnt in sorted(counts.items()):
+                        print(f"  - {cat}: {cnt} file(s)")
+                    ans = input("\nProceed with organizing Downloads? [y/N]: ").strip().lower()
+                    if ans in ("y", "yes"):
+                        _, msg = organize_downloads(raw_dir, plan=plan)
+                        print(f"\n{msg}\n")
+                    else:
+                        print("\nOrganize Downloads cancelled.\n")
+
+            input("Press Enter to return to File System menu...")
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return False
+
+
 def _run_interactive_launcher(
     provider_manager: MultiProviderManager,
     history: List[Dict[str, str]],
@@ -1200,6 +1315,10 @@ def _run_interactive_launcher(
             continue
         if action == "health":
             if not _run_pc_health_flow():
+                return False
+            continue
+        if action == "files":
+            if not _run_file_manager_flow():
                 return False
             continue
 
@@ -1540,6 +1659,10 @@ def main():
                         print(f"\n{get_pc_health_report()}\n")
                     continue
 
+                if cmd in ("/fs", "/files"):
+                    _run_file_manager_flow()
+                    continue
+
                 if cmd in ("/analyze", "/resources"):
                     print(f"\n{get_resource_usage_report()}\n")
                     continue
@@ -1616,6 +1739,17 @@ def main():
                         db.clear_session_messages(session_id)
                     history.clear()
                     print("\n[Chat history cleared]\n")
+                    continue
+
+                # Natural-language file system control (asks confirmation for delete/organize)
+                fs_handled, fs_msg = try_handle_fs_request(user_input, provider_manager)
+                if fs_handled and fs_msg is not None:
+                    print(f"\n{fs_msg}\n")
+                    if db is not None and session_id is not None:
+                        db.add_message(session_id, "user", user_input)
+                        db.add_message(session_id, "bot", fs_msg)
+                    history.append({"role": "user", "content": user_input})
+                    history.append({"role": "bot", "content": fs_msg})
                     continue
 
                 # Show waiting message only if preparing the answer takes > 1 second
