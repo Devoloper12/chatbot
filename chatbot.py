@@ -51,6 +51,7 @@ from launcher import (
     show_watch_mode_menu,
     show_watch_suggestions_menu,
 )
+from pc_health import get_pc_health_report
 from text_formatter import format_response
 from providers import MultiProviderManager, reload_env_vars
 from watcher import (
@@ -86,6 +87,7 @@ SLASH_COMMANDS_INFO: List[Tuple[str, str]] = [
     ("/key", "View or update API key"),
     ("/file", "Solve question(s) in a .txt file"),
     ("/watch", "Silent watched terminal mode"),
+    ("/health", "Check PC health (CPU, RAM, disk, battery)"),
     ("/clear", "Clear current chat history"),
     ("/help", "Show help message"),
     ("/exit", "Enter watched mode or exit"),
@@ -1174,6 +1176,13 @@ def _run_interactive_launcher(
             if result == "quit":
                 return False
             continue
+        if action == "health":
+            print(f"\n{get_pc_health_report()}\n")
+            try:
+                input("Press Enter to return to menu...")
+            except (KeyboardInterrupt, EOFError):
+                return False
+            continue
 
 
 def main():
@@ -1182,14 +1191,18 @@ def main():
     if "--version" in args or "-v" in args:
         print(f"{APP_NAME} {APP_VERSION}")
         return
+    if "--health" in args:
+        print(get_pc_health_report())
+        return
     if "--help" in args or "-h" in args:
-        print("Usage: chatbot [-c|--code <prompt>] [-s|--shell <prompt>] [--save]")
+        print("Usage: chatbot [-c|--code <prompt>] [-s|--shell <prompt>] [--save] [--health]")
         print("               [--file <input.txt> [output.txt]] [--watch <errors.txt>] [--version] [--help]\n")
         print("Modes:")
         print("  -c, --code <prompt>    Output raw code only (safe for > file.c)")
         print("  -s, --shell <prompt>   Generate a shell command and prompt [E]xecute, [D]escribe, [A]bort")
         print("  --file <path>          Solve questions in a text file and write the solution back")
         print("  --watch <path>         Run watched terminal mode and log AI fixes only to <path>")
+        print("  --health               Show a cross-platform PC health report (CPU, RAM, disk, battery)")
         print("  --save                 Persist chat history and API keys to ~/.terminal_ai_chatbot")
         print("\nBy default, conversations and session details are kept in memory only")
         print("and cleared automatically when the terminal closes.")
@@ -1495,6 +1508,10 @@ def main():
                 if cmd in ("/summarize", "/summary") or cmd.startswith(("/summarize ", "/summary ")):
                     extra = user_input.split(maxsplit=1)[1].strip() if " " in user_input else ""
                     handle_summarize_conversation(provider_manager, history, extra_text=extra)
+                    continue
+
+                if cmd in ("/health", "/pchealth"):
+                    print(f"\n{get_pc_health_report()}\n")
                     continue
 
                 if cmd == "/file" or cmd.startswith("/file "):

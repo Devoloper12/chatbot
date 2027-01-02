@@ -16,6 +16,7 @@ MAIN_MENU_ITEMS: List[MenuItem] = [
     ("chat", "Chat with a model", "Start an interactive chat with automatic fallback"),
     ("file", "Solve a text file", "Read question(s) from a .txt file and write the solution"),
     ("watch", "Watch terminal errors", "Show AI fixes in the terminal or log silently to a .txt file"),
+    ("health", "PC Health check", "Inspect CPU, RAM, disk, uptime, and battery status"),
     ("configure", "Configure provider & key", "Switch Groq / OpenRouter / Ollama, model, or API key"),
 ]
 

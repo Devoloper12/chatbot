@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "terminal-ai-chatbot"
-version = "5.2.0"
+version = "5.3.0"
 description = "Interactive multi-provider terminal AI chatbot with Groq, OpenRouter, auto-clear memory, file solver, and silent SSH error watching"
 readme = "README.md"
 license = "MIT"
@@ -46,4 +46,4 @@ Issues = "https://github.com/Devoloper12/chatbot/issues"
 chatbot = "chatbot:main"
 
 [tool.setuptools]
-py-modules = ["chatbot", "config", "database", "launcher", "providers", "text_formatter", "watcher", "web_tools"]
+py-modules = ["chatbot", "config", "database", "launcher", "pc_health", "providers", "text_formatter", "watcher", "web_tools"]
