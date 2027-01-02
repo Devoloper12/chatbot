@@ -46,7 +46,7 @@ from config import (
 from database import ChatDatabase
 from file_manager import resolve_path as fs_resolve_path, try_handle_fs_request
 from gui_control import has_pyautogui
-from project_agent import handle_project_request
+from project_agent import handle_project_request, open_in_vscode
 from launcher import (
     show_configure_menu,
     show_main_menu,
@@ -1227,6 +1227,11 @@ def _run_project_agent_flow(
 
     print(f"\n{APP_NAME} {APP_VERSION} — Project & VS Code Assistant")
     print(f"Project: {project_dir}")
+    vs_ok, vs_msg = open_in_vscode(project_dir)
+    if vs_ok:
+        print("AI: Opening VS Code...")
+    else:
+        print(f"Note: {vs_msg}")
     if not has_pyautogui():
         print("Tip: Install 'pyautogui' for mouse/keyboard control: python -m pip install pyautogui")
     print("Describe what to build, edit, fix, test, or do in VS Code (type 'back' to return).")
