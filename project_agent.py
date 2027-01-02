@@ -23,6 +23,8 @@ import subprocess
 import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from gui_control import handle_gui_request
+
 
 SKIP_DIRS = {
     ".git",
@@ -349,6 +351,21 @@ def _extract_json_obj(raw: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+_GUI_INTENT_RE = re.compile(
+    r"\b("
+    r"click|double[\s-]click|right[\s-]click|move\s+(?:the\s+)?mouse|mouse"
+    r"|scroll|hotkey|press\s+[a-z0-9+]+|keyboard|ctrl\+|shift\+|alt\+|command\+"
+    r"|type\s+in\s+(?:vs\s*code|editor)|command\s+palette|quick\s+open"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def looks_like_gui_request(text: str) -> bool:
+    """Returns True when the request asks for physical mouse/keyboard actions."""
+    return bool(_GUI_INTENT_RE.search(text.strip()))
+
+
 def handle_project_request(
     user_text: str,
     project_dir: Path,
@@ -356,8 +373,10 @@ def handle_project_request(
     confirm_fn: Optional[Callable[[str], bool]] = None,
 ) -> Tuple[bool, str]:
     """
-    Handles a natural-language project coding request inside project_dir:
-    inspect -> plan -> diff preview -> approval -> apply -> optional tests.
+    Unified natural-language handler for Project & VS Code Assistant:
+    - Open project in VS Code (and continue coding task if included)
+    - Physical mouse/keyboard control via gui_control (approval + FailSafe)
+    - Project inspection -> plan -> diff preview -> approval -> apply -> tests
     """
     lower = user_text.strip().lower()
 
@@ -373,6 +392,15 @@ def handle_project_request(
         except (KeyboardInterrupt, EOFError):
             print()
             return False
+
+    # Route physical mouse/keyboard requests to GUI control
+    if looks_like_gui_request(user_text):
+        return handle_gui_request(
+            user_text,
+            provider_manager,
+            project_dir=project_dir,
+            confirm_fn=confirm_fn,
+        )
 
     # Open in VS Code if mentioned; only return early when opening VS Code is the entire request
     if "vs code" in lower or "vscode" in lower:
