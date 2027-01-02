@@ -366,7 +366,7 @@ def solve_text_file(
     history.append({"role": "bot", "content": response})
 
     print(
-        f"\nBot:\n\n{formatted}\n\nSolution written to: {target_path}\n"
+        f"\nSolution written to: {target_path}\n"
         f"Current Provider: {winning_provider}\n"
     )
     return True
