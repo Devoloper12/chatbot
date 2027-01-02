@@ -44,7 +44,13 @@ from config import (
     save_api_key_to_env,
 )
 from database import ChatDatabase
-from launcher import show_configure_menu, show_main_menu, show_provider_select_menu
+from launcher import (
+    show_configure_menu,
+    show_main_menu,
+    show_provider_select_menu,
+    show_watch_mode_menu,
+    show_watch_suggestions_menu,
+)
 from text_formatter import format_response
 from providers import MultiProviderManager, reload_env_vars
 from watcher import (
@@ -359,39 +365,53 @@ def solve_text_file(
 
 
 def _append_error_suggestion(
-    error_file: Path,
+    error_file: Optional[Path],
     command: str,
     returncode: int,
     error_text: str,
     provider_manager: MultiProviderManager,
+    show_in_terminal: bool = False,
 ) -> None:
-    """Calls AI silently and appends the error and fix suggestion only to error_file."""
+    """Calls AI and logs the fix to error_file and/or prints it in the terminal."""
     append_error_entry(
         error_file,
         error_text or f"Command exited with status {returncode}",
         provider_manager,
         command=command,
         returncode=returncode,
+        show_in_terminal=show_in_terminal,
     )
 
 
 def watch_terminal(
-    error_file: Path,
+    error_file: Optional[Path],
     provider_manager: MultiProviderManager,
+    show_in_terminal: bool = False,
+    live_suggestions: bool = True,
 ) -> str:
     """
     Runs a live watched terminal session.
     - On Linux/macOS: uses built-in PTY so `ssh username@ip`, `su`, `sudo`,
-      `vim`, and `nano` work seamlessly while logging errors silently to error_file.
-    - On Windows: uses ConPTY (`pywinpty`) if installed; otherwise falls back to
-      the built-in subprocess watcher.
+      `vim`, and `nano` work seamlessly.
+    - On Windows: uses ConPTY (`pywinpty`) if installed (when live suggestions
+      are off); otherwise uses the built-in subprocess watcher with live
+      command/subcommand/path autocomplete.
     """
-    if has_posix_pty() and sys.stdin.isatty():
-        return run_posix_pty_watch(error_file, provider_manager)
-    if os.name == "nt" and has_winpty() and sys.stdin.isatty():
-        return run_windows_conpty_watch(error_file, provider_manager)
+    if has_posix_pty() and sys.stdin.isatty() and not live_suggestions:
+        return run_posix_pty_watch(
+            error_file, provider_manager, show_in_terminal=show_in_terminal
+        )
+    if os.name == "nt" and has_winpty() and sys.stdin.isatty() and not live_suggestions:
+        return run_windows_conpty_watch(
+            error_file, provider_manager, show_in_terminal=show_in_terminal
+        )
 
-    return _watch_terminal_subprocess(error_file, provider_manager)
+    return _watch_terminal_subprocess(
+        error_file,
+        provider_manager,
+        show_in_terminal=show_in_terminal,
+        live_suggestions=live_suggestions,
+    )
 
 
 _COMMON_SHELL_COMMANDS: Tuple[str, ...] = (
@@ -598,10 +618,11 @@ def _create_watch_completer(cwd_getter, commands: Optional[List[str]] = None):
     return _WatchCommandCompleter()
 
 
-def _build_watch_prompt_reader(cwd_getter):
+def _build_watch_prompt_reader(cwd_getter, live_suggestions: bool = True):
     """
-    Returns an interactive prompt reader for local /watch mode with live
-    command and file/folder autocomplete dropdown (RAM-only history).
+    Returns an interactive prompt reader for local /watch mode.
+    - live_suggestions=True: live command, subcommand, and path autocomplete dropdown.
+    - live_suggestions=False: plain RAM-only history prompt with no dropdown.
     Falls back cleanly to input() on non-TTY pipes or if prompt_toolkit is absent.
     """
     if sys.stdin.isatty() and sys.stdout.isatty():
@@ -616,10 +637,11 @@ def _build_watch_prompt_reader(cwd_getter):
                 "completion-menu.meta.completion": "bg:#262626 #9e9e9e",
                 "completion-menu.meta.completion.current": "bg:#e4e4e4 #333333",
             })
+            completer = _create_watch_completer(cwd_getter) if live_suggestions else None
             session = PromptSession(
                 history=InMemoryHistory(),
-                completer=_create_watch_completer(cwd_getter),
-                complete_while_typing=True,
+                completer=completer,
+                complete_while_typing=live_suggestions,
                 style=mono_style,
             )
             return lambda prompt_text: session.prompt(prompt_text)
@@ -629,25 +651,31 @@ def _build_watch_prompt_reader(cwd_getter):
 
 
 def _watch_terminal_subprocess(
-    error_file: Path,
+    error_file: Optional[Path],
     provider_manager: MultiProviderManager,
+    show_in_terminal: bool = False,
+    live_suggestions: bool = True,
 ) -> str:
     """
-    Subprocess fallback watcher (used on non-TTY pipes or Windows without pywinpty).
+    Local subprocess watcher.
     Normal command output prints to the terminal as usual.
-    When a command fails, the AI fix suggestion is written ONLY to error_file.
+    When a command fails, the AI fix suggestion is shown in the terminal
+    (if show_in_terminal=True) and/or written to error_file (if provided).
     """
-    try:
-        error_file.parent.mkdir(parents=True, exist_ok=True)
-        if not error_file.exists():
-            error_file.write_text("", encoding="utf-8")
-    except OSError as err:
-        print(f"\nError: Cannot open error suggestion file {error_file}: {err}\n")
-        return "chat"
+    if error_file is not None:
+        try:
+            error_file.parent.mkdir(parents=True, exist_ok=True)
+            if not error_file.exists():
+                error_file.write_text("", encoding="utf-8")
+        except OSError as err:
+            print(f"\nError: Cannot open error suggestion file {error_file}: {err}\n")
+            return "chat"
 
     cwd = Path.cwd()
     prompt_suffix = "> " if os.name == "nt" else "$ "
-    read_watch_input = _build_watch_prompt_reader(lambda: cwd)
+    read_watch_input = _build_watch_prompt_reader(
+        lambda: cwd, live_suggestions=live_suggestions
+    )
 
     while True:
         try:
@@ -676,7 +704,14 @@ def _watch_terminal_subprocess(
             else:
                 err_msg = f"The system cannot find the path specified: {target}"
                 print(err_msg)
-                _append_error_suggestion(error_file, cmd_line, 1, err_msg, provider_manager)
+                _append_error_suggestion(
+                    error_file,
+                    cmd_line,
+                    1,
+                    err_msg,
+                    provider_manager,
+                    show_in_terminal=show_in_terminal,
+                )
             continue
 
         try:
@@ -690,7 +725,14 @@ def _watch_terminal_subprocess(
         except Exception as err:
             err_msg = str(err)
             print(err_msg, file=sys.stderr)
-            _append_error_suggestion(error_file, cmd_line, 1, err_msg, provider_manager)
+            _append_error_suggestion(
+                error_file,
+                cmd_line,
+                1,
+                err_msg,
+                provider_manager,
+                show_in_terminal=show_in_terminal,
+            )
             continue
 
         if result.stdout:
@@ -701,7 +743,12 @@ def _watch_terminal_subprocess(
         if result.returncode != 0:
             combined_error = (result.stderr or result.stdout or "").strip()
             _append_error_suggestion(
-                error_file, cmd_line, result.returncode, combined_error, provider_manager
+                error_file,
+                cmd_line,
+                result.returncode,
+                combined_error,
+                provider_manager,
+                show_in_terminal=show_in_terminal,
             )
 
 
@@ -1036,6 +1083,56 @@ def _run_configure_flow(
                 print(f"\n{msg}\n")
 
 
+def _start_watch_flow(
+    provider_manager: MultiProviderManager,
+    preset_file: Optional[Path] = None,
+) -> str:
+    """
+    Interactive setup flow for watch mode:
+    1. Choose where to show error fixes: terminal itself or .txt document
+       (skipped if a .txt file path was already passed via `/watch <path>`).
+    2. Choose whether live command suggestions are ON or OFF.
+    3. If .txt mode and no file path yet, prompt for the .txt file path.
+    Returns 'quit', 'chat', or 'cancel'.
+    """
+    if preset_file is not None:
+        mode = "file"
+        watch_path: Optional[Path] = preset_file
+    else:
+        mode = show_watch_mode_menu(APP_NAME, APP_VERSION)
+        if mode is None:
+            return "cancel"
+        watch_path = None
+
+    mode_label = (
+        "Error fix in terminal"
+        if mode == "terminal"
+        else "Error fix in .txt document"
+    )
+    live_suggestions = show_watch_suggestions_menu(APP_NAME, APP_VERSION, mode_label)
+    if live_suggestions is None:
+        return "cancel"
+
+    if mode == "file" and watch_path is None:
+        try:
+            raw_watch = input(
+                "Enter error suggestion .txt file path (or press Enter to go back): "
+            ).strip()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return "cancel"
+        watch_path, _ = _parse_file_args(raw_watch)
+        if watch_path is None:
+            return "cancel"
+
+    return watch_terminal(
+        watch_path,
+        provider_manager,
+        show_in_terminal=(mode == "terminal"),
+        live_suggestions=live_suggestions,
+    )
+
+
 def _run_interactive_launcher(
     provider_manager: MultiProviderManager,
     history: List[Dict[str, str]],
@@ -1073,12 +1170,9 @@ def _run_interactive_launcher(
                 input("Press Enter to return to menu...")
             continue
         if action == "watch":
-            raw_watch = input("Enter error suggestion .txt file path (or press Enter to go back): ").strip()
-            watch_path, _ = _parse_file_args(raw_watch)
-            if watch_path is not None:
-                result = watch_terminal(watch_path, provider_manager)
-                if result == "quit":
-                    return False
+            result = _start_watch_flow(provider_manager)
+            if result == "quit":
+                return False
             continue
 
 
@@ -1253,29 +1347,19 @@ def main():
                     break
 
                 if cmd in ("/exit", "exit"):
-                    raw_watch = input(
-                        "Enter error suggestion .txt file path (or press Enter to exit without watching): "
-                    ).strip()
-                    if not raw_watch:
+                    action = _start_watch_flow(provider_manager)
+                    if action == "cancel":
                         break
-                    watch_path, _ = _parse_file_args(raw_watch)
-                    if watch_path is None:
-                        break
-                    action = watch_terminal(watch_path, provider_manager)
                     if action == "quit":
                         break
                     continue
 
                 if cmd == "/watch" or cmd.startswith("/watch "):
                     raw_watch = user_input[6:].strip()
-                    if not raw_watch:
-                        raw_watch = input(
-                            "Enter error suggestion .txt file path (or press Enter to cancel): "
-                        ).strip()
-                    watch_path, _ = _parse_file_args(raw_watch)
-                    if watch_path is None:
-                        continue
-                    action = watch_terminal(watch_path, provider_manager)
+                    preset_path: Optional[Path] = None
+                    if raw_watch:
+                        preset_path, _ = _parse_file_args(raw_watch)
+                    action = _start_watch_flow(provider_manager, preset_file=preset_path)
                     if action == "quit":
                         break
                     continue

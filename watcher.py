@@ -70,16 +70,20 @@ def contains_error(text: str) -> bool:
 
 
 def append_error_entry(
-    error_file: Path,
+    error_file: Optional[Path],
     error_text: str,
     provider_manager,
     command: Optional[str] = None,
     returncode: Optional[int] = None,
-) -> None:
-    """Calls AI silently and appends the error and fix suggestion only to error_file."""
+    show_in_terminal: bool = False,
+) -> str:
+    """
+    Calls AI and writes the error fix suggestion to error_file (if provided)
+    and/or prints it directly in the terminal (if show_in_terminal is True).
+    """
     trimmed_error = error_text.strip()
     if not trimmed_error:
-        return
+        return ""
 
     header_parts = []
     if command:
@@ -102,21 +106,27 @@ def append_error_entry(
         else "Unable to generate AI suggestion (no AI provider available)."
     )
 
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    meta_lines = [f"Time: {timestamp}"] + header_parts
-    entry = (
-        "------------------------------------------------------------\n"
-        + "\n".join(meta_lines)
-        + f"\n\nError:\n{trimmed_error}\n\n"
-        f"Suggested Fix:\n{suggestion}\n"
-        "------------------------------------------------------------\n\n"
-    )
-    try:
-        error_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(error_file, "a", encoding="utf-8") as f:
-            f.write(entry)
-    except OSError:
-        pass
+    if show_in_terminal:
+        print(f"\nSuggested Fix:\n{suggestion}\n", flush=True)
+
+    if error_file is not None:
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        meta_lines = [f"Time: {timestamp}"] + header_parts
+        entry = (
+            "------------------------------------------------------------\n"
+            + "\n".join(meta_lines)
+            + f"\n\nError:\n{trimmed_error}\n\n"
+            f"Suggested Fix:\n{suggestion}\n"
+            "------------------------------------------------------------\n\n"
+        )
+        try:
+            error_file.parent.mkdir(parents=True, exist_ok=True)
+            with open(error_file, "a", encoding="utf-8") as f:
+                f.write(entry)
+        except OSError:
+            pass
+
+    return suggestion
 
 
 class ErrorStreamWatcher:
@@ -127,15 +137,17 @@ class ErrorStreamWatcher:
 
     def __init__(
         self,
-        error_file: Path,
+        error_file: Optional[Path],
         provider_manager,
         cooldown_seconds: float = 5.0,
         settle_seconds: float = 0.6,
+        show_in_terminal: bool = False,
     ):
         self.error_file = error_file
         self.provider_manager = provider_manager
         self.cooldown_seconds = cooldown_seconds
         self.settle_seconds = settle_seconds
+        self.show_in_terminal = show_in_terminal
 
         self._buffer = ""
         self._pending_error_at: Optional[float] = None
@@ -151,7 +163,12 @@ class ErrorStreamWatcher:
                 self._queue.task_done()
                 break
             try:
-                append_error_entry(self.error_file, snippet, self.provider_manager)
+                append_error_entry(
+                    self.error_file,
+                    snippet,
+                    self.provider_manager,
+                    show_in_terminal=self.show_in_terminal,
+                )
             except Exception:
                 pass
             finally:
@@ -267,7 +284,11 @@ def _write_all(fd: int, data: bytes) -> None:
             break
 
 
-def run_posix_pty_watch(error_file: Path, provider_manager) -> str:
+def run_posix_pty_watch(
+    error_file: Optional[Path],
+    provider_manager,
+    show_in_terminal: bool = False,
+) -> str:
     """
     Runs a real interactive PTY shell on Linux/macOS.
     Works seamlessly across `ssh username@ip`, `su`, `sudo`, `nano`, `vim`, etc.
@@ -279,11 +300,15 @@ def run_posix_pty_watch(error_file: Path, provider_manager) -> str:
     import termios
     import tty
 
-    if not _ensure_error_file(error_file):
+    if error_file is not None and not _ensure_error_file(error_file):
         return "chat"
 
     shell = _resolve_posix_shell()
-    watcher = ErrorStreamWatcher(error_file, provider_manager)
+    watcher = ErrorStreamWatcher(
+        error_file,
+        provider_manager,
+        show_in_terminal=show_in_terminal,
+    )
 
     stdin_fd = sys.stdin.fileno()
     stdout_fd = sys.stdout.fileno()
@@ -384,14 +409,18 @@ def has_winpty() -> bool:
         return False
 
 
-def run_windows_conpty_watch(error_file: Path, provider_manager) -> str:
+def run_windows_conpty_watch(
+    error_file: Optional[Path],
+    provider_manager,
+    show_in_terminal: bool = False,
+) -> str:
     """
     Runs a real interactive ConPTY shell on Windows using optional `pywinpty`.
     Works seamlessly across `ssh username@ip` and interactive CLI programs.
     """
     import winpty
 
-    if not _ensure_error_file(error_file):
+    if error_file is not None and not _ensure_error_file(error_file):
         return "chat"
 
     shell = os.environ.get("COMSPEC", "cmd.exe")
@@ -403,7 +432,11 @@ def run_windows_conpty_watch(error_file: Path, provider_manager) -> str:
         pass
 
     proc = winpty.PtyProcess.spawn(shell, dimensions=(rows, cols))
-    watcher = ErrorStreamWatcher(error_file, provider_manager)
+    watcher = ErrorStreamWatcher(
+        error_file,
+        provider_manager,
+        show_in_terminal=show_in_terminal,
+    )
     stop_event = threading.Event()
 
     def _read_output() -> None:

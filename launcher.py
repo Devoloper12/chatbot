@@ -15,7 +15,7 @@ MenuItem = Tuple[str, str, str]  # (action_id, title, subtitle)
 MAIN_MENU_ITEMS: List[MenuItem] = [
     ("chat", "Chat with a model", "Start an interactive chat with automatic fallback"),
     ("file", "Solve a text file", "Read question(s) from a .txt file and write the solution"),
-    ("watch", "Watch terminal errors", "Silent PTY mode across SSH; logs fixes only to .txt"),
+    ("watch", "Watch terminal errors", "Show AI fixes in the terminal or log silently to a .txt file"),
     ("configure", "Configure provider & key", "Switch Groq / OpenRouter / Ollama, model, or API key"),
 ]
 
@@ -159,6 +159,45 @@ def show_provider_select_menu(app_name: str, app_version: str) -> Optional[str]:
         footer="↑/↓ navigate • enter select • esc quit",
         allow_configure_key=False,
     )
+
+
+def show_watch_mode_menu(app_name: str, app_version: str) -> Optional[str]:
+    """Asks where watch mode should display AI error fix suggestions."""
+    items: List[MenuItem] = [
+        ("terminal", "Show error fix in terminal", "Print AI fix suggestions right below errors in the terminal"),
+        ("file", "Show error fix in .txt document", "Keep the terminal clean and write AI fixes only to a .txt file"),
+    ]
+    header = f"{app_name} {app_version} — Watch Mode"
+    return _run_menu(
+        header,
+        items,
+        footer="↑/↓ navigate • enter select • esc back",
+        allow_configure_key=False,
+    )
+
+
+def show_watch_suggestions_menu(
+    app_name: str,
+    app_version: str,
+    mode_label: str,
+) -> Optional[bool]:
+    """Asks whether live command suggestions should be ON or OFF in watch mode."""
+    items: List[MenuItem] = [
+        ("on", "Live command suggestions: ON", "Show matching commands, subcommands, and paths as you type"),
+        ("off", "Live command suggestions: OFF", "Plain terminal prompt without the live suggestion dropdown"),
+    ]
+    header = f"{app_name} {app_version} — Watch Mode ({mode_label})"
+    choice = _run_menu(
+        header,
+        items,
+        footer="↑/↓ navigate • enter select • esc back",
+        allow_configure_key=False,
+    )
+    if choice == "on":
+        return True
+    if choice == "off":
+        return False
+    return None
 
 
 def show_configure_menu(
