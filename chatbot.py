@@ -45,6 +45,7 @@ from config import (
 )
 from database import ChatDatabase
 from file_manager import resolve_path as fs_resolve_path, try_handle_fs_request
+from gui_control import handle_gui_request, has_pyautogui
 from project_agent import handle_project_request
 from launcher import (
     show_configure_menu,
@@ -93,6 +94,7 @@ SLASH_COMMANDS_INFO: List[Tuple[str, str]] = [
     ("/health", "Check PC health (CPU, RAM, disk, battery)"),
     ("/fs", "Manage files, folders, PDFs, and Downloads"),
     ("/project", "AI coding assistant for a project folder"),
+    ("/gui", "Control VS Code with mouse and keyboard"),
     ("/clear", "Clear current chat history"),
     ("/help", "Show help message"),
     ("/exit", "Enter watched mode or exit"),
@@ -1247,6 +1249,38 @@ def _run_project_agent_flow(
             print(f"\nAI: {reply}\n")
 
 
+def _run_gui_control_flow(provider_manager: MultiProviderManager) -> bool:
+    """
+    Interactive mouse/keyboard GUI control loop for VS Code.
+    Always previews planned actions, asks [y/N] approval, and keeps
+    PyAutoGUI FailSafe enabled (move mouse to top-left corner to abort).
+    """
+    print(f"\n{APP_NAME} {APP_VERSION} — VS Code GUI Control")
+    if not has_pyautogui():
+        print("Note: 'pyautogui' is not installed yet.")
+        print("Install it with: python -m pip install pyautogui\n")
+    print("Describe what to do in VS Code (type 'back' to return).")
+    print("Safety: move mouse to the top-left corner anytime to abort.\n")
+
+    while True:
+        try:
+            request = input("GUI> ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return False
+
+        if not request:
+            continue
+        if request.lower() in ("back", "exit", "menu", "/back"):
+            return True
+        if request.lower() in ("/quit", "quit"):
+            return False
+
+        _, reply = handle_gui_request(request, provider_manager, project_dir=Path.cwd())
+        if reply:
+            print(f"\nAI: {reply}\n")
+
+
 def _run_interactive_launcher(
     provider_manager: MultiProviderManager,
     history: List[Dict[str, str]],
@@ -1298,6 +1332,10 @@ def _run_interactive_launcher(
             continue
         if action == "project":
             if not _run_project_agent_flow(provider_manager):
+                return False
+            continue
+        if action == "gui":
+            if not _run_gui_control_flow(provider_manager):
                 return False
             continue
 
@@ -1640,6 +1678,10 @@ def main():
 
                 if cmd in ("/fs", "/files"):
                     _run_file_manager_flow(provider_manager)
+                    continue
+
+                if cmd == "/gui":
+                    _run_gui_control_flow(provider_manager)
                     continue
 
                 if cmd == "/project" or cmd.startswith("/project "):

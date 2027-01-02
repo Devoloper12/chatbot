@@ -19,6 +19,7 @@ MAIN_MENU_ITEMS: List[MenuItem] = [
     ("health", "PC Health check", "Inspect CPU, RAM, disk, uptime, and battery status"),
     ("files", "File system control", "Manage files and folders by typing in plain English"),
     ("project", "Project coding assistant", "Inspect, edit, debug, diff, and test a project"),
+    ("gui", "VS Code GUI control", "Control VS Code with mouse & keyboard (approval + FailSafe)"),
     ("configure", "Configure provider & key", "Switch Groq / OpenRouter / Ollama, model, or API key"),
 ]
 
