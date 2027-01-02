@@ -1744,7 +1744,7 @@ def main():
                 # Natural-language file system control (asks confirmation for delete/organize)
                 fs_handled, fs_msg = try_handle_fs_request(user_input, provider_manager)
                 if fs_handled and fs_msg is not None:
-                    print(f"\n{fs_msg}\n")
+                    print(f"\nAI: {fs_msg}\n")
                     if db is not None and session_id is not None:
                         db.add_message(session_id, "user", user_input)
                         db.add_message(session_id, "bot", fs_msg)

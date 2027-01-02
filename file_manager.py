@@ -425,6 +425,20 @@ def _extract_json_obj(raw: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _display_path(target: Path) -> str:
+    """Formats paths under Desktop/Downloads/Documents concisely."""
+    home = _get_home()
+    try:
+        rel = target.resolve().relative_to(home.resolve())
+        rel_posix = rel.as_posix()
+        for folder in ("Desktop", "Downloads", "Documents"):
+            if rel_posix == folder or rel_posix.startswith(folder + "/"):
+                return rel_posix
+    except Exception:
+        pass
+    return str(target)
+
+
 def try_handle_fs_request(
     user_text: str,
     provider_manager,
@@ -432,8 +446,8 @@ def try_handle_fs_request(
 ) -> Tuple[bool, Optional[str]]:
     """
     If user_text asks for a real file-system action, parses it via the AI
-    provider, asks confirmation for destructive actions, executes it, and
-    returns (handled=True, message). Returns (False, None) otherwise.
+    provider, announces the action, asks confirmation for destructive actions,
+    executes it, and returns (handled=True, message). Returns (False, None) otherwise.
     """
     if not looks_like_fs_intent(user_text):
         return False, None
@@ -453,6 +467,9 @@ def try_handle_fs_request(
     if action == "none":
         return False, None
 
+    def _announce(text: str) -> None:
+        print(f"\nAI: {text}", flush=True)
+
     def _confirm(prompt_msg: str) -> bool:
         if confirm_fn is not None:
             return confirm_fn(prompt_msg)
@@ -464,37 +481,52 @@ def try_handle_fs_request(
             return False
 
     if action == "create_folder":
-        ok, msg = create_folder(str(spec.get("path") or ""))
-        return True, msg
+        target = resolve_path(str(spec.get("path") or ""))
+        _announce(f"I will create {_display_path(target)}.")
+        ok, msg = create_folder(str(target))
+        return True, ("Folder created successfully." if ok else msg)
 
     if action == "create_file":
-        ok, msg = create_file(str(spec.get("path") or ""), str(spec.get("content") or ""))
-        return True, msg
+        target = resolve_path(str(spec.get("path") or ""))
+        _announce(f"I will create {_display_path(target)}.")
+        ok, msg = create_file(str(target), str(spec.get("content") or ""))
+        return True, ("File created successfully." if ok else msg)
 
     if action == "rename":
-        ok, msg = rename_entry(str(spec.get("src") or ""), str(spec.get("dst") or ""))
-        return True, msg
+        src = resolve_path(str(spec.get("src") or ""))
+        dst_raw = str(spec.get("dst") or "")
+        _announce(f"I will rename {_display_path(src)} to {dst_raw}.")
+        ok, msg = rename_entry(str(src), dst_raw)
+        return True, ("Renamed successfully." if ok else msg)
 
     if action == "delete":
         target = resolve_path(str(spec.get("path") or ""))
         if not target.exists():
-            return True, f"Not found: {target}"
-        if not _confirm(f"Delete '{target}'?"):
+            return True, f"Not found: {_display_path(target)}"
+        _announce(f"I will delete {_display_path(target)}.")
+        if not _confirm(f"Delete '{_display_path(target)}'?"):
             return True, "Delete cancelled."
         ok, msg = delete_entry(str(target))
-        return True, msg
+        return True, ("Deleted successfully." if ok else msg)
 
     if action == "move":
-        ok, msg = move_entry(str(spec.get("src") or ""), str(spec.get("dst") or ""))
-        return True, msg
+        src = resolve_path(str(spec.get("src") or ""))
+        dst = resolve_path(str(spec.get("dst") or ""))
+        _announce(f"I will move {_display_path(src)} to {_display_path(dst)}.")
+        ok, msg = move_entry(str(src), str(dst))
+        return True, ("Moved successfully." if ok else msg)
 
     if action == "copy":
-        ok, msg = copy_entry(str(spec.get("src") or ""), str(spec.get("dst") or ""))
-        return True, msg
+        src = resolve_path(str(spec.get("src") or ""))
+        dst = resolve_path(str(spec.get("dst") or ""))
+        _announce(f"I will copy {_display_path(src)} to {_display_path(dst)}.")
+        ok, msg = copy_entry(str(src), str(dst))
+        return True, ("Copied successfully." if ok else msg)
 
     if action == "search":
         query = str(spec.get("query") or "")
         root = str(spec.get("root") or "") or None
+        _announce(f"I will search for '{query}'.")
         found = search_files(query, raw_root=root)
         if not found:
             return True, f"No files found matching '{query}'."
@@ -503,8 +535,10 @@ def try_handle_fs_request(
 
     if action == "read":
         target_str = str(spec.get("path") or "")
-        ok, content = read_any_file(target_str)
-        header = f"Contents of {resolve_path(target_str)}:\n" + ("-" * 44)
+        target = resolve_path(target_str)
+        _announce(f"I will read {_display_path(target)}.")
+        ok, content = read_any_file(str(target))
+        header = f"Contents of {_display_path(target)}:\n" + ("-" * 44)
         return True, (f"{header}\n{content}" if ok else content)
 
     if action == "organize_downloads":
@@ -513,8 +547,9 @@ def try_handle_fs_request(
         if target_dir is None or not target_dir.exists():
             return True, f"Downloads folder not found: {target_dir}"
         if not plan:
-            return True, f"No files to organize in: {target_dir}"
-        preview_lines = [f"Planned moves in {target_dir} ({len(plan)} file(s)):"]
+            return True, f"No files to organize in: {_display_path(target_dir)}"
+        _announce(f"I will organize {_display_path(target_dir)}.")
+        preview_lines = [f"Planned moves in {_display_path(target_dir)} ({len(plan)} file(s)):"]
         counts: Dict[str, int] = {}
         for _, _, cat in plan:
             counts[cat] = counts.get(cat, 0) + 1
